@@ -8,7 +8,7 @@ echoExtensionRepo {
     versionCode = 101
     minEchoVersion = "0.1.0"
     author("Shivam", "https://github.com/brahmkshatriya")
-    repoUrl = "https://github.com/brahmkshatriya"
+    repoUrl = "https://github.com/brahmkshatriya/echo-soundcloud"
     license = "GPL-3.0"
 
     extension("soundcloud") {
