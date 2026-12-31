@@ -1,6 +1,6 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
+import dev.brahmkshatriya.echo.dsl.EchoAccounts
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import io.ktor.client.statement.HttpResponse
@@ -104,33 +104,33 @@ internal suspend fun EchoStorage.writePersistentTextQuietly(key: String, value: 
     }
 }
 
-internal suspend fun EchoCredentials.getNonBlankOrNull(key: String): String? =
+internal suspend fun EchoAccounts.getSecretsQuietly(accountId: String): Map<String, String> =
     try {
-        get(key)?.takeIf { it.isNotBlank() }
+        getSecrets(accountId)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
-        null
+        emptyMap()
     }
 
-internal suspend fun EchoCredentials.putQuietly(
-    key: String,
-    value: String,
+internal suspend fun EchoAccounts.putSecretsQuietly(
+    secrets: Map<String, String>,
+    accountId: String,
     log: EchoLogger? = null,
 ) {
+    if (secrets.isEmpty()) return
     try {
-        @Suppress("ReplacePutWithAssignment")
-        put(key, value)
+        putSecrets(secrets, accountId)
     } catch (e: CancellationException) {
         throw e
     } catch (t: Throwable) {
-        log?.warn("Failed to persist credential '$key': ${t.message}")
+        log?.warn("Failed to persist account secrets: ${t.message}")
     }
 }
 
-internal suspend fun EchoCredentials.removeQuietly(key: String) {
+internal suspend fun EchoAccounts.removeSecretQuietly(key: String, accountId: String) {
     try {
-        remove(key)
+        removeSecret(key, accountId)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {

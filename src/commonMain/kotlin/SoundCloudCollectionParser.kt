@@ -1,11 +1,11 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
 import dev.brahmkshatriya.echo.models.Artist
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
 import kotlinx.serialization.json.JsonObject
 
@@ -117,16 +117,16 @@ internal class SoundCloudCollectionParser(
         }
     }
 
-    fun parseStreamItems(root: JsonObject): List<StandardFeedItem> {
+    fun parseStreamItems(root: JsonObject): List<FeedItem> {
         val collection = root.arrayOrNull("collection") ?: return emptyList()
         val shouldHideSnip = hideSnip()
         val seenIds = hashSetOf<String>()
-        val result = mutableListOf<StandardFeedItem>()
+        val result = mutableListOf<FeedItem>()
         for (elem in collection) {
             val obj = elem.asJsonObjectOrNull() ?: continue
             val media = parseStreamMediaItem(obj, shouldHideSnip) ?: continue
             if (seenIds.add(media.id)) {
-                result += StandardFeedItem.Media(media)
+                result += FeedItem.Media(media)
             }
         }
         return result

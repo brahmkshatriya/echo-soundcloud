@@ -5,6 +5,7 @@ import dev.brahmkshatriya.echo.models.FeedButtons
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
 import dev.brahmkshatriya.echo.models.FeedFilterOption
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.FeedSearch
@@ -12,7 +13,6 @@ import dev.brahmkshatriya.echo.models.FeedSort
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.toFeedPage
@@ -66,7 +66,7 @@ internal class SoundCloudSearchService(
         query: String,
         tab: Tab?,
         cursor: String?,
-    ): FeedPage<StandardFeedItem> = fetchSearchPage(
+    ): FeedPage<FeedItem> = fetchSearchPage(
         query = query,
         tabId = tab?.id ?: TAB_SEARCH_ALL,
         filters = emptyMap(),
@@ -74,9 +74,9 @@ internal class SoundCloudSearchService(
         includeButtons = cursor == null,
     )
 
-    suspend fun dynamicSearchFeed(ref: FeedRef, cursor: String?): FeedPage<StandardFeedItem> {
+    suspend fun dynamicSearchFeed(ref: FeedRef, cursor: String?): FeedPage<FeedItem> {
         val query = ref.extras["query"].orEmpty().ifBlank { ref.title.orEmpty() }
-        if (query.isBlank()) return emptyList<StandardFeedItem>().toFeedPage()
+        if (query.isBlank()) return emptyList<FeedItem>().toFeedPage()
         val tabId = ref.extras["tab"] ?: ref.id.removePrefix(FEED_SEARCH_PREFIX)
         val filters = ref.query?.filters.orEmpty()
         return fetchSearchPage(
@@ -199,10 +199,10 @@ internal class SoundCloudSearchService(
         filters: Map<String, List<String>>,
         cursor: String?,
         includeButtons: Boolean,
-    ): FeedPage<StandardFeedItem> {
+    ): FeedPage<FeedItem> {
         val url = cursor ?: buildSearchUrl(query = query, tabId = tabId, filters = filters)
         val root = httpClient.getJsonObject(url, authMode = AuthMode.Optional, rethrowNetworkErrors = true)
-            ?: return emptyList<StandardFeedItem>().toFeedPage()
+            ?: return emptyList<FeedItem>().toFeedPage()
         val next = httpClient.nextCursorUrl(root, currentUrl = url)
         val items = parseSearchItems(root = root, tabId = tabId)
         val buttons = if (includeButtons) buildSearchButtons(query = query, tabId = tabId, root = root) else null
@@ -225,26 +225,26 @@ internal class SoundCloudSearchService(
         if (filters.isEmpty()) return base
         return buildString {
             append(base)
-            for (param in SEARCH_FILTER_QUERY_PARAMS) {
-                val value = filters[param.filterKey]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: continue
-                append('&').append(param.paramName).append('=')
+            for ((filterKey, paramName) in SEARCH_FILTER_QUERY_PARAMS) {
+                val value = filters[filterKey]?.firstOrNull()?.takeIf { it.isNotBlank() } ?: continue
+                append('&').append(paramName).append('=')
                 append(SoundCloudSession.encodeUrlComponent(value))
             }
         }
     }
 
-    private suspend fun parseSearchItems(root: JsonObject, tabId: String): List<StandardFeedItem> = when (tabId) {
+    private suspend fun parseSearchItems(root: JsonObject, tabId: String): List<FeedItem> = when (tabId) {
         TAB_SEARCH_TRACKS -> parser.parseTracksFromCollection(root, filterSnip = hideSnip())
-            .map(StandardFeedItem::Media)
+            .map(FeedItem::Media)
         TAB_SEARCH_PEOPLE -> parser.parseArtistsFromCollection(root)
-            .map(StandardFeedItem::Media)
+            .map(FeedItem::Media)
         TAB_SEARCH_ALBUMS, TAB_SEARCH_PLAYLISTS -> playlistRadioService.hydrateMissingPlaylistCovers(
             parser.parsePlaylistCandidatesFromCollection(root),
-        ).map(StandardFeedItem::Media)
+        ).map(FeedItem::Media)
         else -> parseUniversalSearchItems(root)
     }
 
-    private suspend fun parseUniversalSearchItems(root: JsonObject): List<StandardFeedItem> {
+    private suspend fun parseUniversalSearchItems(root: JsonObject): List<FeedItem> {
         val collection = root.arrayOrNull("collection") ?: return emptyList()
         val shouldHideSnip = hideSnip()
         val parsed = mutableListOf<Any>()
@@ -275,7 +275,7 @@ internal class SoundCloudSearchService(
                 else -> null
             }
         }
-        return coalesceMediaItems(mediaItems, coalesceByPresentation = false).map(StandardFeedItem::Media)
+        return coalesceMediaItems(mediaItems, coalesceByPresentation = false).map(FeedItem::Media)
     }
 
     private fun buildSearchButtons(query: String, tabId: String, root: JsonObject): FeedButtons {

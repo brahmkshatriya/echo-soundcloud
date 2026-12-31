@@ -3,11 +3,11 @@ package dev.brahmkshatriya.echo.extension.soundcloud
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.FeedButtons
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.MediaItem
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Tab
@@ -45,8 +45,8 @@ internal class SoundCloudTrackArtistService(
                 includeAuth = httpClient.oauthToken != null,
             )
             root?.let(mapper::toTrack)?.let { fetched ->
-                if (fetched.startMs == null && track.startMs != null) {
-                    fetched.copy(startMs = track.startMs)
+                if (fetched.playedDurationMs == null && track.playedDurationMs != null) {
+                    fetched.copy(playedDurationMs = track.playedDurationMs)
                 } else {
                     fetched
                 }
@@ -55,8 +55,8 @@ internal class SoundCloudTrackArtistService(
         return loaded.withHdCover()
     }
 
-    suspend fun trackFeed(trackItem: Track): FeedPage<StandardFeedItem> {
-        val items = mutableListOf<StandardFeedItem>()
+    suspend fun trackFeed(trackItem: Track): FeedPage<FeedItem> {
+        val items = mutableListOf<FeedItem>()
         items += fetchTrackFansShelves(trackItem.id)
         fetchRelatedTracksShelf(trackItem)?.let { items += it }
         fetchInPlaylistsShelf(trackItem)?.let { items += it }
@@ -138,7 +138,7 @@ internal class SoundCloudTrackArtistService(
         artistItem: Artist,
         tab: Tab? = null,
         cursor: String? = null,
-    ): FeedPage<StandardFeedItem> = when (tab?.id ?: TAB_ARTIST_ALL) {
+    ): FeedPage<FeedItem> = when (tab?.id ?: TAB_ARTIST_ALL) {
         TAB_ARTIST_POPULAR -> artistTracksPage(
             endpoint = "${SoundCloudApi.API_V2}/users/${artistItem.id}/toptracks?client_id={client_id}&limit=20&linked_partitioning=1&app_locale=en",
             cursor = cursor,
@@ -216,14 +216,14 @@ internal class SoundCloudTrackArtistService(
         return ResolvedStreamAttempt(url = null, metadata = mergedMeta)
     }
 
-    private suspend fun fetchRelatedTracksShelf(trackItem: Track): StandardFeedItem.TrackList? {
+    private suspend fun fetchRelatedTracksShelf(trackItem: Track): FeedItem.TrackList? {
         val root = httpClient.getJsonObject(
             "${SoundCloudApi.API_V2}/tracks/${trackItem.id}/related?client_id={client_id}&limit=12&linked_partitioning=1&app_locale=en",
             includeAuth = httpClient.oauthToken != null,
         ) ?: return null
         val related = parser.parseTracksFromCollection(root, filterSnip = hideSnip())
         if (related.isEmpty()) return null
-        return StandardFeedItem.TrackList(
+        return FeedItem.TrackList(
             id = "related_tracks",
             title = "Related Tracks",
             tracks = related,
@@ -238,14 +238,14 @@ internal class SoundCloudTrackArtistService(
         )
     }
 
-    private suspend fun fetchInPlaylistsShelf(trackItem: Track): StandardFeedItem.Section? {
+    private suspend fun fetchInPlaylistsShelf(trackItem: Track): FeedItem.Section? {
         val root = httpClient.getJsonObject(
             "${SoundCloudApi.API_V2}/tracks/${trackItem.id}/playlists_without_albums?client_id={client_id}&limit=12&linked_partitioning=1&app_locale=en",
             includeAuth = httpClient.oauthToken != null,
         ) ?: return null
         val playlists = parser.parsePlaylistsFromCollection(root)
         if (playlists.isEmpty()) return null
-        return StandardFeedItem.Section(
+        return FeedItem.Section(
             id = "in_playlists",
             title = "In Playlists",
             items = playlists,
@@ -258,7 +258,7 @@ internal class SoundCloudTrackArtistService(
         )
     }
 
-    private suspend fun fetchTrackFansShelves(trackId: String): List<StandardFeedItem> {
+    private suspend fun fetchTrackFansShelves(trackId: String): List<FeedItem> {
         val payload = buildJsonObject {
             put("operationName", JsonPrimitive("TopFans"))
             put("query", JsonPrimitive(TOP_FANS_GRAPHQL_QUERY))
@@ -275,10 +275,10 @@ internal class SoundCloudTrackArtistService(
             includeAuth = httpClient.oauthToken != null,
         )?.objectOrNull("data")?.objectOrNull("topFans") ?: return emptyList()
 
-        val shelves = mutableListOf<StandardFeedItem>()
+        val shelves = mutableListOf<FeedItem>()
         val topFans = parseFanArtists(topFansObj.objectOrNull("allTime"))
         if (topFans.isNotEmpty()) {
-            shelves += StandardFeedItem.Section(
+            shelves += FeedItem.Section(
                 id = "top_fans",
                 title = "Top Fans",
                 subtitle = "Most plays of all time",
@@ -288,7 +288,7 @@ internal class SoundCloudTrackArtistService(
         val firstPeriodDays = topFansObj.intOrNull("firstPeriodDays") ?: 7
         val firstFans = parseFanArtists(topFansObj.objectOrNull("firstPeriod"))
         if (firstFans.isNotEmpty()) {
-            shelves += StandardFeedItem.Section(
+            shelves += FeedItem.Section(
                 id = "first_fans",
                 title = "First Fans",
                 subtitle = "Fans who played in the first $firstPeriodDays days",
@@ -320,7 +320,7 @@ internal class SoundCloudTrackArtistService(
         }
     }
 
-    private suspend fun buildTrackTagsShelf(trackItem: Track): StandardFeedItem.Categories? {
+    private suspend fun buildTrackTagsShelf(trackItem: Track): FeedItem.Categories? {
         val resolvedTrack = if (trackItem.extras["tag_list"] == null && trackItem.genres.isEmpty()) {
             loadTrack(trackItem)
         } else {
@@ -336,7 +336,7 @@ internal class SoundCloudTrackArtistService(
             val tagUrl = "${SoundCloudApi.WEB_HOME_URL}/tags/$encodedTag"
             val tagExtras = mapOf("tag" to tag, "permalink_url" to tagUrl)
             val tagActions = setOf(ItemAction.Play, ItemAction.Share)
-            StandardFeedItem.Category(
+            FeedItem.Category(
                 id = "tag_${idx}_$slug",
                 title = "#$tag",
                 feed = FeedRef(
@@ -349,10 +349,10 @@ internal class SoundCloudTrackArtistService(
                 actions = tagActions,
             )
         }
-        return StandardFeedItem.Categories(
+        return FeedItem.Categories(
             id = "track_tags",
             title = "Tags",
-            layout = StandardFeedItem.Layout.Horizontal,
+            layout = FeedItem.Layout.Horizontal,
             categories = categories,
         )
     }
@@ -374,16 +374,16 @@ internal class SoundCloudTrackArtistService(
         return result
     }
 
-    private suspend fun artistAllPage(artistId: String, cursor: String?): FeedPage<StandardFeedItem> {
+    private suspend fun artistAllPage(artistId: String, cursor: String?): FeedPage<FeedItem> {
         if (cursor != null) {
             return artistStreamPage(endpoint = cursor, cursor = cursor)
         }
-        val items = mutableListOf<StandardFeedItem>()
+        val items = mutableListOf<FeedItem>()
         val spotlightItems = fetchArtistSpotlightItems(artistId)
         val spotlightKeys = spotlightItems.mapTo(hashSetOf(), ::mediaItemIdentityKey)
         if (spotlightItems.isNotEmpty()) {
-            items += StandardFeedItem.Header(id = "artist_spotlight", title = "Spotlight")
-            items += spotlightItems.map(StandardFeedItem::Media)
+            items += FeedItem.Header(id = "artist_spotlight", title = "Spotlight")
+            items += spotlightItems.map(FeedItem::Media)
         }
         val recentUrl =
             "${SoundCloudApi.API_V2}/stream/users/$artistId?client_id={client_id}&limit=20&linked_partitioning=1&app_locale=en"
@@ -394,12 +394,12 @@ internal class SoundCloudTrackArtistService(
         )
         val recentItems = recentRoot?.let(parser::parseStreamItems).orEmpty()
             .filter { feedItem ->
-                val media = (feedItem as? StandardFeedItem.Media)?.item ?: return@filter true
+                val media = (feedItem as? FeedItem.Media)?.item ?: return@filter true
                 mediaItemIdentityKey(media) !in spotlightKeys
             }
         if (recentItems.isNotEmpty()) {
             if (spotlightItems.isNotEmpty()) {
-                items += StandardFeedItem.Header(id = "artist_recent", title = "Recent")
+                items += FeedItem.Header(id = "artist_recent", title = "Recent")
             }
             items += recentItems
         }
@@ -421,45 +421,45 @@ internal class SoundCloudTrackArtistService(
         }
     }
 
-    private suspend fun artistTracksPage(endpoint: String, cursor: String?): FeedPage<StandardFeedItem> {
+    private suspend fun artistTracksPage(endpoint: String, cursor: String?): FeedPage<FeedItem> {
         val requestUrl = cursor ?: endpoint
         val root = httpClient.getJsonObject(
             requestUrl,
             authMode = AuthMode.Optional,
             rethrowNetworkErrors = true,
-        ) ?: return emptyList<StandardFeedItem>().toFeedPage()
+        ) ?: return emptyList<FeedItem>().toFeedPage()
         val tracks = coalesceMediaItems(
             parser.parseTracksFromCollection(root, filterSnip = hideSnip()),
             coalesceByPresentation = false,
         )
-        return tracks.map(StandardFeedItem::Media).toFeedPage(
+        return tracks.map(FeedItem::Media).toFeedPage(
             nextCursor = httpClient.nextCursorUrl(root, currentUrl = requestUrl),
             buttons = FeedButtons(showPlayAndShuffle = true),
         )
     }
 
-    private suspend fun artistPlaylistsPage(endpoint: String, cursor: String?): FeedPage<StandardFeedItem> {
+    private suspend fun artistPlaylistsPage(endpoint: String, cursor: String?): FeedPage<FeedItem> {
         val requestUrl = cursor ?: endpoint
         val root = httpClient.getJsonObject(
             requestUrl,
             authMode = AuthMode.Optional,
             rethrowNetworkErrors = true,
-        ) ?: return emptyList<StandardFeedItem>().toFeedPage()
+        ) ?: return emptyList<FeedItem>().toFeedPage()
         val playlists = playlistRadioService.hydrateMissingPlaylistCovers(
             parser.parsePlaylistCandidatesFromCollection(root),
         )
-        return playlists.map(StandardFeedItem::Media).toFeedPage(
+        return playlists.map(FeedItem::Media).toFeedPage(
             nextCursor = httpClient.nextCursorUrl(root, currentUrl = requestUrl),
         )
     }
 
-    private suspend fun artistStreamPage(endpoint: String, cursor: String?): FeedPage<StandardFeedItem> {
+    private suspend fun artistStreamPage(endpoint: String, cursor: String?): FeedPage<FeedItem> {
         val requestUrl = cursor ?: endpoint
         val root = httpClient.getJsonObject(
             requestUrl,
             authMode = AuthMode.Optional,
             rethrowNetworkErrors = true,
-        ) ?: return emptyList<StandardFeedItem>().toFeedPage()
+        ) ?: return emptyList<FeedItem>().toFeedPage()
         return parser.parseStreamItems(root).toFeedPage(
             nextCursor = httpClient.nextCursorUrl(root, currentUrl = requestUrl),
             buttons = FeedButtons(showPlayAndShuffle = true),

@@ -1,6 +1,6 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
+import dev.brahmkshatriya.echo.dsl.EchoAccounts
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.dsl.EchoWebView
@@ -9,12 +9,12 @@ import dev.brahmkshatriya.echo.models.Actionable
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.AuthResult
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedPage
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Tab
@@ -26,7 +26,7 @@ import io.ktor.client.HttpClient
 internal class SoundCloudApi(
     http: HttpClient,
     storage: EchoStorage,
-    credentials: EchoCredentials,
+    accounts: EchoAccounts,
     log: EchoLogger,
     hideSnip: () -> Boolean,
     trackPlayback: () -> Boolean = { true },
@@ -34,7 +34,7 @@ internal class SoundCloudApi(
 ) {
     private val tokenManager = SoundCloudTokenManager(
         http = http,
-        credentials = credentials,
+        accounts = accounts,
         log = log,
         currentWebClientId = ::currentWebClientId,
         userAgent = ::currentUserAgent,
@@ -43,7 +43,6 @@ internal class SoundCloudApi(
     private val httpClient = SoundCloudHttpClient(
         http = http,
         storage = storage,
-        credentials = credentials,
         log = log,
         tokenManager = tokenManager,
         webView = webView,
@@ -127,11 +126,11 @@ internal class SoundCloudApi(
         httpClient.initialize()
     }
 
-    suspend fun onAccountChanged(account: Account?) {
+    suspend fun onAccountChanged(account: Account?, secrets: Map<String, String> = emptyMap()) {
         playlistRadioService.clearCache()
         socialService.clearAllCaches()
         playbackTracker.onAccountChanged()
-        httpClient.onAccountChanged(account)
+        httpClient.onAccountChanged(account, secrets)
     }
 
     fun trackerMarkThresholdMs(details: TrackPlaybackDetails): Long =
@@ -165,13 +164,13 @@ internal class SoundCloudApi(
 
     fun homeTabs(): List<Tab> = feedLibraryService.homeTabs()
 
-    suspend fun homePage(cursor: String? = null): FeedPage<StandardFeedItem> =
+    suspend fun homePage(cursor: String? = null): FeedPage<FeedItem> =
         feedLibraryService.homePage(cursor)
 
-    suspend fun libraryPage(tab: Tab? = null, cursor: String? = null): FeedPage<StandardFeedItem> =
+    suspend fun libraryPage(tab: Tab? = null, cursor: String? = null): FeedPage<FeedItem> =
         feedLibraryService.libraryPage(tab, cursor)
 
-    suspend fun dynamicFeed(ref: FeedRef, cursor: String?): FeedPage<StandardFeedItem> =
+    suspend fun dynamicFeed(ref: FeedRef, cursor: String?): FeedPage<FeedItem> =
         feedLibraryService.dynamicFeed(ref, cursor)
 
     suspend fun quickSearch(query: String): List<QuickSearchItem> =
@@ -180,7 +179,7 @@ internal class SoundCloudApi(
     fun searchTabs(query: String): List<Tab> =
         searchService.searchTabs(query)
 
-    suspend fun searchResults(query: String, tab: Tab?, cursor: String?): FeedPage<StandardFeedItem> {
+    suspend fun searchResults(query: String, tab: Tab?, cursor: String?): FeedPage<FeedItem> {
         if (query.isBlank()) {
             return when (tab?.id) {
                 SoundCloudSearchService.TAB_FEED -> feedLibraryService.followingFeedPage(cursor)
@@ -193,7 +192,7 @@ internal class SoundCloudApi(
     suspend fun loadTrack(track: Track): Track =
         trackArtistService.loadTrack(track)
 
-    suspend fun trackFeed(trackItem: Track): FeedPage<StandardFeedItem> =
+    suspend fun trackFeed(trackItem: Track): FeedPage<FeedItem> =
         trackArtistService.trackFeed(trackItem)
 
     suspend fun resolveStream(track: Track, streamable: Streamable): StreamMedia =
@@ -206,7 +205,7 @@ internal class SoundCloudApi(
         artistItem: Artist,
         tab: Tab? = null,
         cursor: String? = null,
-    ): FeedPage<StandardFeedItem> = trackArtistService.artistFeed(artistItem, tab, cursor)
+    ): FeedPage<FeedItem> = trackArtistService.artistFeed(artistItem, tab, cursor)
 
     suspend fun loadPlaylist(playlistItem: Playlist): Playlist =
         playlistRadioService.loadPlaylist(playlistItem)

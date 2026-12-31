@@ -1,11 +1,10 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.models.Artist
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.Playlist
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.testing.EchoTestConfig
 import dev.brahmkshatriya.echo.testing.EchoTestHttpResponse
@@ -43,27 +42,6 @@ internal class InMemoryEchoStorage : EchoStorage {
         storedTexts.keys.filter { it.startsWith(dir) }
 }
 
-internal class InMemoryEchoCredentials : EchoCredentials {
-    private val values = mutableMapOf<String, String>()
-
-    override suspend fun get(key: String): String? = values[key]
-
-    override suspend fun put(key: String, value: String) {
-        values[key] = value
-    }
-
-    override suspend fun remove(key: String) {
-        values.remove(key)
-    }
-
-    override suspend fun bindHttpHeader(
-        name: String,
-        headerName: String,
-        headerValue: String,
-        allowedHosts: List<String>,
-    ) = Unit
-}
-
 internal object NoOpEchoLogger : EchoLogger {
     override suspend fun debug(message: String) = Unit
     override suspend fun info(message: String) = Unit
@@ -76,11 +54,6 @@ internal data class MockFacetOption(
     val count: Int,
 )
 
-internal suspend fun EchoCredentials.putSecret(key: String, value: String) {
-    @Suppress("ReplacePutWithAssignment")
-    put(key, value)
-}
-
 internal fun EchoTestConfig.configureSoundCloud() {
     id = "soundcloud"
     packageId = "dev.brahmkshatriya.echo.extension.soundcloud"
@@ -89,8 +62,6 @@ internal fun EchoTestConfig.configureSoundCloud() {
     printLogs = true
     permissions {
         http("soundcloud.com", "*.soundcloud.com", "sndcdn.com", "*.sndcdn.com")
-        storage()
-        credentials()
         webView("soundcloud.com", "*.soundcloud.com", "*.captcha-delivery.com", "*.datado.me")
     }
 }
@@ -139,30 +110,30 @@ internal fun parseTestJsonObject(body: String): JsonObject =
 internal fun parseSingleEventPayload(body: String): JsonObject =
     parseTestJsonObject(body)["events"]!!.jsonArray.single().jsonObject["payload"]!!.jsonObject
 
-internal fun firstTrack(items: List<StandardFeedItem>): Track? =
+internal fun firstTrack(items: List<FeedItem>): Track? =
     items.firstNotNullOfOrNull { item ->
         when (item) {
-            is StandardFeedItem.TrackList -> item.tracks.firstOrNull()
-            is StandardFeedItem.Section -> item.items.filterIsInstance<Track>().firstOrNull()
-            is StandardFeedItem.Media -> item.item as? Track
+            is FeedItem.TrackList -> item.tracks.firstOrNull()
+            is FeedItem.Section -> item.items.filterIsInstance<Track>().firstOrNull()
+            is FeedItem.Media -> item.item as? Track
             else -> null
         }
     }
 
-internal fun firstPlaylist(items: List<StandardFeedItem>): Playlist? =
+internal fun firstPlaylist(items: List<FeedItem>): Playlist? =
     items.firstNotNullOfOrNull { item ->
         when (item) {
-            is StandardFeedItem.Section -> item.items.filterIsInstance<Playlist>().firstOrNull()
-            is StandardFeedItem.Media -> item.item as? Playlist
+            is FeedItem.Section -> item.items.filterIsInstance<Playlist>().firstOrNull()
+            is FeedItem.Media -> item.item as? Playlist
             else -> null
         }
     }
 
-internal fun firstArtist(items: List<StandardFeedItem>): Artist? =
+internal fun firstArtist(items: List<FeedItem>): Artist? =
     items.firstNotNullOfOrNull { item ->
         when (item) {
-            is StandardFeedItem.Section -> item.items.filterIsInstance<Artist>().firstOrNull()
-            is StandardFeedItem.Media -> item.item as? Artist
+            is FeedItem.Section -> item.items.filterIsInstance<Artist>().firstOrNull()
+            is FeedItem.Media -> item.item as? Artist
             else -> null
         }
     }
@@ -314,11 +285,11 @@ internal fun mockSelectionJson(
 
 internal fun mockFacetGroupJson(name: String, vararg values: MockFacetOption): JsonObject {
     val entries = buildJsonArray {
-        for (option in values) {
+        for ((value, count) in values) {
             add(
                 buildJsonObject {
-                    put("value", JsonPrimitive(option.value))
-                    put("count", JsonPrimitive(option.count))
+                    put("value", JsonPrimitive(value))
+                    put("count", JsonPrimitive(count))
                 },
             )
         }

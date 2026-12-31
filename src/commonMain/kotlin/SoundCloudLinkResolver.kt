@@ -155,8 +155,8 @@ internal class SoundCloudLinkResolver(
     private fun applyStartMs(track: Track, startMs: Long?): Track {
         val validStart = startMs?.takeIf { it > 0L } ?: return track
         val duration = track.durationMs
-        if (duration != null && duration > 0L && validStart >= duration) return track
-        return track.copy(startMs = validStart)
+        if (duration != null && duration in 1L..validStart) return track
+        return track.copy(playedDurationMs = validStart)
     }
 
     private fun extractStartMs(url: String): Long? {

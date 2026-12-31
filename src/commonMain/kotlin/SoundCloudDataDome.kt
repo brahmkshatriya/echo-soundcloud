@@ -1,6 +1,5 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.dsl.EchoWebView
@@ -22,7 +21,6 @@ internal data class WebLoginMetadata(
 
 internal class SoundCloudDataDome(
     private val storage: EchoStorage,
-    private val credentials: EchoCredentials,
     private val log: EchoLogger,
     private val webView: EchoWebView?,
 ) {
@@ -92,13 +90,13 @@ internal class SoundCloudDataDome(
             capturedHints = resolved
             val encoded = buildString {
                 append('{')
-                append(resolved.entries.joinToString(",") { (k, v) -> "\"$k\":\"$v\"" })
+                append(resolved.entries.joinToString(",") { entry -> "\"${entry.key}\":\"${entry.value}\"" })
                 append('}')
             }
             storage.writePersistentTextQuietly(CLIENT_HINTS_KEY, encoded)
         }
         val lang = sanitizeHeaderValue(payload.nonBlankStringOrNull("lang"))
-        if (lang != null && ',' in lang || lang != null && ';' in lang) {
+        if (lang != null && (',' in lang || ';' in lang)) {
             acceptLanguage = lang
             storage.writePersistentTextQuietly(ACCEPT_LANGUAGE_KEY, lang)
         }
@@ -109,7 +107,6 @@ internal class SoundCloudDataDome(
         cookie = cleaned
         accountId?.let { id ->
             storage.writePersistentTextQuietly(tokenKey(id), cleaned)
-            credentials.removeQuietly(datadomeKey(id))
         }
     }
 
@@ -129,13 +126,9 @@ internal class SoundCloudDataDome(
         }
     }
 
-    private suspend fun readStoredToken(accountId: String): String? {
-        // Legacy keyring tokens were often captured from 403 responses, so drop them and only
-        // trust tokens that this extension minted from a successful response.
-        credentials.removeQuietly(datadomeKey(accountId))
-        return storage.readPersistentTextOrNull(tokenKey(accountId))
+    private suspend fun readStoredToken(accountId: String): String? =
+        storage.readPersistentTextOrNull(tokenKey(accountId))
             ?.let { sanitizeCookieToken(it) }
-    }
 
     private fun tokenKey(accountId: String): String = "sc_dd_verified_$accountId"
 
@@ -181,7 +174,7 @@ internal class SoundCloudDataDome(
                 oauthToken = oauthToken.orEmpty(),
                 interactive = true,
                 budgetMs = interactiveBudget,
-                            )
+            )
             shown != null && applySessionResult(shown, accountId) == SessionResult.Ok
         }
     }
@@ -218,11 +211,11 @@ internal class SoundCloudDataDome(
 
     private suspend fun applySessionResult(result: WebViewResult, accountId: String?): SessionResult {
         val jsPayload = result.jsResult?.let { parseJsPayload(it) }
-        var token: String? = sanitizeCookieToken(jsPayload?.nonBlankStringOrNull("dd"))
+        val token: String? = sanitizeCookieToken(jsPayload?.nonBlankStringOrNull("dd"))
             ?.takeIf { jsPayload?.nonBlankStringOrNull("verified") == "1" }
-        var capturedUa: String? = sanitizeHeaderValue(jsPayload?.nonBlankStringOrNull("ua"))
+        val capturedUa: String? = sanitizeHeaderValue(jsPayload?.nonBlankStringOrNull("ua"))
         val hintsPayload: JsonObject? = jsPayload?.takeIf { it.nonBlankStringOrNull("hints") != null }
-        var manualNeeded = jsPayload?.nonBlankStringOrNull("probes").orEmpty().endsWith("captcha")
+        val manualNeeded = jsPayload?.nonBlankStringOrNull("probes").orEmpty().endsWith("captcha")
         log.warn("Session WebView event result: hasToken=${token != null} manual=$manualNeeded messages=${result.messages.size}")
         if (token == null) return if (manualNeeded) SessionResult.NeedsManual else SessionResult.Failed
         if (capturedUa != null) {
@@ -304,8 +297,7 @@ internal class SoundCloudDataDome(
         accountId: String?,
     ): Boolean {
         val runner = webView ?: return false
-        if (!isTrustedChallengeUrl(challengeUrl)) return false
-        return challengeMutex.withLock {
+        return isTrustedChallengeUrl(challengeUrl) && challengeMutex.withLock {
             if (cookie != null && cookie != failedCookie) {
                 return@withLock true
             }
@@ -372,7 +364,7 @@ internal class SoundCloudDataDome(
     }
 
     private fun extractCookieFromWebViewResult(cookiesByUrl: Map<String, List<WebCookie>>): String? {
-        for ((_, cookies) in cookiesByUrl) {
+        for (cookies in cookiesByUrl.values) {
             for (entry in cookies) {
                 if (entry.name.trim().equals("datadome", ignoreCase = true)) {
                     sanitizeCookieToken(entry.value)?.let { return it }
@@ -415,8 +407,6 @@ internal class SoundCloudDataDome(
             v.none { ch -> ch == '\r' || ch == '\n' || ch.code < 0x20 || ch.code == 0x7F }
         }
     }
-
-    private fun datadomeKey(accountId: String): String = "sc_datadome_$accountId"
 
     companion object {
         const val HEADER_CLIENT_ID: String = "x-datadome-clientid"
@@ -495,7 +485,7 @@ internal class SoundCloudDataDome(
             clientId: String,
             oauthToken: String,
             budgetMs: Long,
-            ): String {
+        ): String {
             val safeId = clientId.filter { it.isLetterOrDigit() }
             val safeToken = oauthToken.filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' || it == '~' }
             val safeBudget = budgetMs.coerceIn(5_000L, 60_000L)

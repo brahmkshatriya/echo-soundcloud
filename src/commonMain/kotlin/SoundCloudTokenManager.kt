@@ -1,6 +1,6 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
+import dev.brahmkshatriya.echo.dsl.EchoAccounts
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.EchoException
@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 
 internal class SoundCloudTokenManager(
     private val http: HttpClient,
-    private val credentials: EchoCredentials,
+    private val accounts: EchoAccounts,
     private val log: EchoLogger,
     private val currentWebClientId: () -> String,
     private val userAgent: () -> String,
@@ -50,16 +50,19 @@ internal class SoundCloudTokenManager(
         data object Failed : DirectRefreshOutcome
     }
 
-    suspend fun onAccountChanged(account: Account?) {
+    suspend fun onAccountChanged(account: Account?, secrets: Map<String, String> = emptyMap()) {
         currentAccount = account
         clearInMemoryTokens()
         if (account == null) return
 
-        val storedAccess = credentials.getNonBlankOrNull(accessTokenKey(account.id))
-        val storedRefresh = credentials.getNonBlankOrNull(refreshTokenKey(account.id))
-        val storedClientId = credentials.getNonBlankOrNull(clientIdKey(account.id))
-            ?.let(SoundCloudSession::clientId)
+        val effectiveSecrets = secrets.ifEmpty { accounts.getSecretsQuietly(account.id) }
         if (currentAccount?.id != account.id) return
+
+        val storedAccess = effectiveSecrets[AUTH_TOKEN_KEY]?.takeIf(String::isNotBlank)
+        val storedRefresh = effectiveSecrets[REFRESH_TOKEN_KEY]?.takeIf(String::isNotBlank)
+        val storedClientId = effectiveSecrets[TOKEN_CLIENT_ID_KEY]
+            ?.takeIf(String::isNotBlank)
+            ?.let(SoundCloudSession::clientId)
 
         val normalizedAccess = SoundCloudSession.normalize(storedAccess)
         val claims = SoundCloudSession.parseJwtClaims(normalizedAccess)
@@ -69,12 +72,12 @@ internal class SoundCloudTokenManager(
         accessTokenExpiresAtEpochSeconds = claims?.expiresAtEpochSeconds
     }
 
-    suspend fun saveAuthenticatedSession(
+    fun saveAuthenticatedSession(
         account: Account,
         accessToken: String,
         refreshToken: String?,
         clientIdHint: String? = null,
-    ) {
+    ): Map<String, String> {
         val claims = SoundCloudSession.parseJwtClaims(accessToken)
         val resolvedClientId = claims?.clientId
             ?: SoundCloudSession.clientId(clientIdHint)
@@ -84,8 +87,7 @@ internal class SoundCloudTokenManager(
         this.refreshToken = refreshToken
         this.tokenClientId = resolvedClientId
         this.accessTokenExpiresAtEpochSeconds = claims?.expiresAtEpochSeconds
-        persistTokens(
-            accountId = account.id,
+        return buildSessionSecrets(
             access = accessToken,
             refresh = refreshToken,
             clientId = resolvedClientId,
@@ -254,7 +256,7 @@ internal class SoundCloudTokenManager(
     private suspend fun revokeRefreshToken(accountId: String?, attemptedRefresh: String) {
         if (currentAccount?.id != accountId || refreshToken != attemptedRefresh) return
         refreshToken = null
-        accountId?.let { id -> credentials.removeQuietly(refreshTokenKey(id)) }
+        accountId?.let { id -> accounts.removeSecretQuietly(REFRESH_TOKEN_KEY, id) }
     }
 
     private suspend fun persistTokens(
@@ -263,15 +265,24 @@ internal class SoundCloudTokenManager(
         refresh: String?,
         clientId: String?,
     ) {
-        credentials.putQuietly(accessTokenKey(accountId), access, log)
-        if (refresh != null) {
-            credentials.putQuietly(refreshTokenKey(accountId), refresh, log)
-        } else {
-            credentials.removeQuietly(refreshTokenKey(accountId))
+        accounts.putSecretsQuietly(
+            secrets = buildSessionSecrets(access = access, refresh = refresh, clientId = clientId),
+            accountId = accountId,
+            log = log,
+        )
+        if (refresh == null) {
+            accounts.removeSecretQuietly(REFRESH_TOKEN_KEY, accountId)
         }
-        if (clientId != null) {
-            credentials.putQuietly(clientIdKey(accountId), clientId, log)
-        }
+    }
+
+    private fun buildSessionSecrets(
+        access: String,
+        refresh: String?,
+        clientId: String?,
+    ): Map<String, String> = buildMap {
+        put(AUTH_TOKEN_KEY, access)
+        if (refresh != null) put(REFRESH_TOKEN_KEY, refresh)
+        if (clientId != null) put(TOKEN_CLIENT_ID_KEY, clientId)
     }
 
     private fun clearInMemoryTokens() {
@@ -281,16 +292,13 @@ internal class SoundCloudTokenManager(
         accessTokenExpiresAtEpochSeconds = null
     }
 
-    private fun accessTokenKey(accountId: String): String = "$AUTH_TOKEN_KEY:$accountId"
-    private fun refreshTokenKey(accountId: String): String = "$REFRESH_TOKEN_KEY:$accountId"
-    private fun clientIdKey(accountId: String): String = "token_client_id:$accountId"
-
     companion object {
         const val OAUTH_TOKEN_URL: String = "https://secure.soundcloud.com/oauth/token"
         const val WEB_PROXY_REFRESH_URL: String = "https://soundcloud.com/n/api/refresh-token"
         const val WEB_ORIGIN: String = "https://soundcloud.com"
         const val AUTH_TOKEN_KEY: String = "auth_token"
         const val REFRESH_TOKEN_KEY: String = "refresh_token"
+        const val TOKEN_CLIENT_ID_KEY: String = "token_client_id"
         private const val PROACTIVE_REFRESH_BUFFER_SECONDS: Long = 180L
     }
 }

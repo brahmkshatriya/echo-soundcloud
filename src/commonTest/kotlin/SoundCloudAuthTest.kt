@@ -3,10 +3,11 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
 import dev.brahmkshatriya.echo.dsl.EchoStorage
+import dev.brahmkshatriya.echo.dsl.InMemoryEchoAccounts
 import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.EchoException
-import dev.brahmkshatriya.echo.models.StandardFeedItem
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Streamable
 import dev.brahmkshatriya.echo.models.Tab
@@ -33,6 +34,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -104,6 +106,7 @@ class SoundCloudAuthTest {
                     cookies = mapOf("https://soundcloud.com" to loginCookies),
                 ),
             )
+            applyAuthResult(loginResult)
             val account = loginResult.accounts.first()
             assertEquals("777", account.id)
             assertEquals("refresh@example.com", account.subtitle)
@@ -116,21 +119,21 @@ class SoundCloudAuthTest {
             assertTrue("client_id=JwtClientId1234567890abcd" in lastRefreshBody, lastRefreshBody)
             assertTrue("grant_type=refresh_token" in lastRefreshBody, lastRefreshBody)
             assertTrue("refresh_token=refresh-token-1" in lastRefreshBody, lastRefreshBody)
-            assertEquals("Refreshed Discover", (refreshedHome.items.first() as StandardFeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (refreshedHome.items.first() as FeedItem.TrackList).title)
 
-            // Reloading account picks up rotated tokens from credentials
-            extension.notifyAccountChanged(account)
+            // Reloading account picks up rotated tokens from account secrets
+            extension.notifyAccountChanged(account, accounts.getSecrets(account.id))
             val afterReload = extension.homePage()
             assertEquals(1, refreshRequests, "Expected persisted rotated token to succeed without extra refresh")
-            assertEquals("Refreshed Discover", (afterReload.items.first() as StandardFeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (afterReload.items.first() as FeedItem.TrackList).title)
 
             // Proactive refresh when stored JWT exp is in the past
-            credentials.putSecret("auth_token:${account.id}", EXPIRED_JWT)
-            extension.notifyAccountChanged(account)
+            accounts.putSecret(SoundCloudTokenManager.AUTH_TOKEN_KEY, EXPIRED_JWT, account.id)
+            extension.notifyAccountChanged(account, accounts.getSecrets(account.id))
             val proactiveHome = extension.homePage()
             assertEquals(2, refreshRequests, "Expected proactive refresh for expired JWT")
             assertTrue("refresh_token=refresh-token-2" in lastRefreshBody, lastRefreshBody)
-            assertEquals("Refreshed Discover", (proactiveHome.items.first() as StandardFeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (proactiveHome.items.first() as FeedItem.TrackList).title)
 
             // Revoked refresh token surfaces LoginRequired and deletes persisted refresh token
             activeAccessToken = "revoked-again"
@@ -138,7 +141,7 @@ class SoundCloudAuthTest {
             assertEquals(EchoError.LoginRequired, err.error)
             assertEquals(3, refreshRequests)
             assertEquals("refresh-token-3", activeRefreshToken)
-            assertNull(credentials.get("refresh_token:${account.id}"))
+            assertNull(accounts.getSecret(SoundCloudTokenManager.REFRESH_TOKEN_KEY, account.id))
         }
     }
 
@@ -151,7 +154,7 @@ class SoundCloudAuthTest {
             url.contains("/tracks?ids=1") -> jsonResponse("[]")
             url == SoundCloudTokenManager.OAUTH_TOKEN_URL -> {
                 refreshCalls++
-                delay(50)
+                delay(50.milliseconds)
                 if ("refresh_token=rt-1" in body && refreshCalls == 1) {
                     activeToken = FUTURE_JWT_2
                     jsonResponse("""{"access_token":"$FUTURE_JWT_2","refresh_token":"rt-2","expires_in":3600}""")
@@ -173,22 +176,27 @@ class SoundCloudAuthTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:777", FUTURE_JWT_1)
-                credential("refresh_token:777", "rt-1")
+                account(
+                    account = Account(id = "777", name = "ConcurrentUser"),
+                    secrets = mapOf(
+                        SoundCloudTokenManager.AUTH_TOKEN_KEY to FUTURE_JWT_1,
+                        SoundCloudTokenManager.REFRESH_TOKEN_KEY to "rt-1",
+                    ),
+                )
                 http { req -> handleHttp(req.url, req.header("Authorization"), req.body.decodeToString()) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "777", name = "ConcurrentUser"))
+            extension.notifyAccountChanged(Account(id = "777", name = "ConcurrentUser"), accounts.getSecrets("777"))
             coroutineScope {
                 val homeDeferred = async { extension.homePage() }
                 val chartsDeferred = async { extension.searchResults("") }
                 val home = homeDeferred.await()
                 val charts = chartsDeferred.await()
-                assertEquals("Refreshed Discover", (home.items.first() as StandardFeedItem.TrackList).title)
-                assertEquals("Refreshed Discover", (charts.items.first() as StandardFeedItem.TrackList).title)
+                assertEquals("Refreshed Discover", (home.items.first() as FeedItem.TrackList).title)
+                assertEquals("Refreshed Discover", (charts.items.first() as FeedItem.TrackList).title)
             }
             assertEquals(1, refreshCalls, "Concurrent 401s must coalesce into one OAuth refresh")
-            assertEquals("rt-2", credentials.get("refresh_token:777"))
+            assertEquals("rt-2", accounts.getSecret(SoundCloudTokenManager.REFRESH_TOKEN_KEY, "777"))
         }
     }
 
@@ -214,12 +222,17 @@ class SoundCloudAuthTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:888", FUTURE_JWT_1)
-                credential("refresh_token:888", "rt-media")
+                account(
+                    account = Account(id = "888", name = "GoPlusUser"),
+                    secrets = mapOf(
+                        SoundCloudTokenManager.AUTH_TOKEN_KEY to FUTURE_JWT_1,
+                        SoundCloudTokenManager.REFRESH_TOKEN_KEY to "rt-media",
+                    ),
+                )
                 http { req -> handleHttp(req.url, req.header("Authorization"), req.body.decodeToString()) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "888", name = "GoPlusUser"))
+            extension.notifyAccountChanged(Account(id = "888", name = "GoPlusUser"), accounts.getSecrets("888"))
             val streamable = Streamable(
                 id = "https://api-v2.soundcloud.com/media/soundcloud:tracks:42/uuid/stream/hls",
                 kind = Streamable.Kind.Audio,
@@ -261,18 +274,21 @@ class SoundCloudAuthTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:555", "valid-oauth-token")
+                account(
+                    account = Account(id = "555", name = "SessionUser"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "valid-oauth-token"),
+                )
                 http { req -> handleHttp(req.url) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "555", name = "SessionUser"))
+            extension.notifyAccountChanged(Account(id = "555", name = "SessionUser"), accounts.getSecrets("555"))
             val first = extension.homePage()
-            assertEquals("Refreshed Discover", (first.items.first() as StandardFeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (first.items.first() as FeedItem.TrackList).title)
 
             // SoundCloud rotates client_id mid-session while verifiedClientId is warm
             activeClientId = rotatedClientId
             val recovered = extension.homePage()
-            assertEquals("Refreshed Discover", (recovered.items.first() as StandardFeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (recovered.items.first() as FeedItem.TrackList).title)
             assertEquals(rotatedClientId, storage.readText(EchoStorage.StorageArea.Persistent, "client_id"))
         }
     }
@@ -320,9 +336,10 @@ class SoundCloudAuthTest {
                     cookies = capturedCookies,
                 ),
             )
+            applyAuthResult(webResult)
             assertEquals("321", webResult.accounts.single().id)
             assertEquals("OAuth primary-tok", seenAuths.first())
-            assertEquals("primary-refresh", credentials.get("refresh_token:321"))
+            assertEquals("primary-refresh", accounts.getSecret(SoundCloudTokenManager.REFRESH_TOKEN_KEY, "321"))
 
             // Pasted multi-cookie string where oauth_token appears after other cookies
             val formResult = extension.submitFormLogin(
@@ -331,8 +348,9 @@ class SoundCloudAuthTest {
                     "oauth_token" to "sc_anonymous_id=1-2-3; oauth_token=$FUTURE_JWT_1; oauth_refresh_token=form-refresh",
                 ),
             )
+            applyAuthResult(formResult)
             assertEquals("321", formResult.accounts.single().id)
-            assertEquals("form-refresh", credentials.get("refresh_token:321"))
+            assertEquals("form-refresh", accounts.getSecret(SoundCloudTokenManager.REFRESH_TOKEN_KEY, "321"))
             // Because api-v2/me rejected JWT's client_id and fell back to api.soundcloud.com/me,
             // rejected client_id must NOT overwrite the valid client_id in storage
             assertEquals(
@@ -379,10 +397,10 @@ class SoundCloudAuthTest {
         // AuthMode.Required directly rejects signed-out calls before touching HTTP transport
         val unreachableHttp = HttpClient(UnreachableTestHttpEngine())
         try {
-            val creds = InMemoryEchoCredentials()
+            val testAccounts = InMemoryEchoAccounts()
             val tokenMgr = SoundCloudTokenManager(
                 http = unreachableHttp,
-                credentials = creds,
+                accounts = testAccounts,
                 log = NoOpEchoLogger,
                 currentWebClientId = { SoundCloudApi.DEFAULT_CLIENT_ID },
                 userAgent = { SoundCloudHttpClient.DESKTOP_USER_AGENT },
@@ -390,7 +408,6 @@ class SoundCloudAuthTest {
             val client = SoundCloudHttpClient(
                 http = unreachableHttp,
                 storage = InMemoryEchoStorage(),
-                credentials = creds,
                 log = NoOpEchoLogger,
                 tokenManager = tokenMgr,
             )
@@ -437,19 +454,27 @@ class SoundCloudAuthTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:111111", "token-account-a")
-                credential("auth_token:222222", "token-account-b")
+                account(
+                    account = Account(id = "111111", name = "Vump"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "token-account-a"),
+                    active = false,
+                )
+                account(
+                    account = Account(id = "222222", name = "vump's dump"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "token-account-b"),
+                    active = false,
+                )
                 http { req -> handleHttp(req.url, req.header("Authorization")) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"))
-            assertEquals("Account A Discover", (extension.homePage().items.first() as StandardFeedItem.TrackList).title)
+            accounts.select("111111")
+            assertEquals("Account A Discover", (extension.homePage().items.first() as FeedItem.TrackList).title)
 
-            extension.notifyAccountChanged(Account(id = "222222", name = "vump's dump"))
-            assertEquals("Account B Discover", (extension.homePage().items.first() as StandardFeedItem.TrackList).title)
+            accounts.select("222222")
+            assertEquals("Account B Discover", (extension.homePage().items.first() as FeedItem.TrackList).title)
 
-            extension.notifyAccountChanged(null)
-            assertEquals("Guest Discover", (extension.homePage().items.first() as StandardFeedItem.TrackList).title)
+            accounts.select(null)
+            assertEquals("Guest Discover", (extension.homePage().items.first() as FeedItem.TrackList).title)
 
             assertEquals(
                 listOf("OAuth token-account-a", "OAuth token-account-b", null),
@@ -563,7 +588,10 @@ class SoundCloudAuthTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:999", "valid-token")
+                account(
+                    account = Account(id = "999", name = "Vump"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "valid-token"),
+                )
                 http(::handleHttp)
                 webView { task ->
                     webTasks += task
@@ -576,7 +604,7 @@ class SoundCloudAuthTest {
             },
         ) {
             storage.writeText(EchoStorage.StorageArea.Persistent, "sc_dd_verified_999", "stale_dd_000")
-            extension.notifyAccountChanged(Account(id = "999", name = "Vump"))
+            extension.notifyAccountChanged(Account(id = "999", name = "Vump"), accounts.getSecrets("999"))
             extension.setLiked(track("2177953593", "with you"), liked = true)
 
             assertEquals(1, webTasks.size)
@@ -598,7 +626,7 @@ class SoundCloudAuthTest {
                 "rotated_dd_456",
                 storage.readText(EchoStorage.StorageArea.Persistent, "sc_dd_verified_999"),
             )
-            assertNull(credentials.get("sc_datadome_999"))
+            assertNull(accounts.getSecret("sc_datadome_999", "999"))
         }
     }
 
@@ -633,7 +661,7 @@ class SoundCloudAuthTest {
                 }
             },
         ) {
-            extension.completeWebLogin(
+            val loginResult = extension.completeWebLogin(
                 id = "webview",
                 result = WebViewResult(
                     finalUrl = "https://soundcloud.com/discover",
@@ -643,6 +671,7 @@ class SoundCloudAuthTest {
                     jsResult = """"{\"ua\":\"Mozilla/5.0 NativeLogin/2.0\",\"dd\":\"dd_from_localstorage\"}"""",
                 ),
             )
+            applyAuthResult(loginResult)
             assertNull(
                 storage.readText(EchoStorage.StorageArea.Persistent, "sc_dd_verified_999"),
             )
@@ -707,7 +736,7 @@ class SoundCloudAuthTest {
                 }
             },
         ) {
-            extension.completeWebLogin(
+            val loginResult = extension.completeWebLogin(
                 id = "webview",
                 result = WebViewResult(
                     finalUrl = "https://soundcloud.com/discover",
@@ -716,6 +745,7 @@ class SoundCloudAuthTest {
                     ),
                 ),
             )
+            applyAuthResult(loginResult)
 
             val err = assertFailsWith<EchoException> {
                 extension.setLiked(track("555", "HardBlocked"), liked = true)
@@ -773,8 +803,13 @@ class SoundCloudAuthTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:999", "valid-token")
-                credential("sc_datadome_999", "initial_dd_read")
+                account(
+                    account = Account(id = "999", name = "Vump"),
+                    secrets = mapOf(
+                        SoundCloudTokenManager.AUTH_TOKEN_KEY to "valid-token",
+                        "sc_datadome_999" to "initial_dd_read",
+                    ),
+                )
                 http(::handleHttp)
                 webView { task ->
                     webViewCalls++
@@ -785,7 +820,7 @@ class SoundCloudAuthTest {
                 }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "999", name = "Vump"))
+            extension.notifyAccountChanged(Account(id = "999", name = "Vump"), accounts.getSecrets("999"))
             val blocked = extension.homePage()
             assertTrue(blocked.items.isEmpty())
             assertEquals(0, webViewCalls, "t=bv hard block must not open interactive challenge WebView")
@@ -798,9 +833,9 @@ class SoundCloudAuthTest {
             assertEquals(1, webViewCalls)
             assertEquals(0, homeScrapes)
             assertEquals(0, probeCalls)
-            assertEquals("Refreshed Discover", (recovered.items.first() as StandardFeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (recovered.items.first() as FeedItem.TrackList).title)
             assertEquals(
-                listOf<String?>(null, null, "datadome=solved_dd_read"),
+                listOf(null, null, "datadome=solved_dd_read"),
                 seenCookies,
             )
         }

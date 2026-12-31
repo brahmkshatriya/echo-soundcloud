@@ -4,10 +4,10 @@ import dev.brahmkshatriya.echo.models.Account
 import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.FeedFilter
 import dev.brahmkshatriya.echo.models.FeedFilterGroup
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedQuery
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.QuickSearchItem
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.track
@@ -57,11 +57,14 @@ class SoundCloudSearchTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:111111", "token-account-a")
+                account(
+                    account = Account(id = "111111", name = "Vump"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "token-account-a"),
+                )
                 http { req -> handleShortcutHttp(req.url) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"))
+            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"), accounts.getSecrets("111111"))
 
             val first = extension.quickSearch("skrillex")
             val mediaTitles = first.filterIsInstance<QuickSearchItem.Media>().map { it.item.title }
@@ -126,11 +129,14 @@ class SoundCloudSearchTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:111111", "token-account-a")
+                account(
+                    account = Account(id = "111111", name = "Vump"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "token-account-a"),
+                )
                 http { req -> handleLightweightHttp(req.url) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"))
+            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"), accounts.getSecrets("111111"))
 
             // First call fails all shortcut requests -> should return queries and NOT poison cache
             val first = extension.quickSearch("skrillex")
@@ -226,7 +232,7 @@ class SoundCloudSearchTest {
 
             // Universal "All" tab uses /search and preserves mixed relevance order
             val allPage = extension.searchResults("skrillex", Tab("all", "All"))
-            val allMedia = allPage.items.map { (it as StandardFeedItem.Media).item }
+            val allMedia = allPage.items.map { (it as FeedItem.Media).item }
             assertEquals(listOf("Skrillex", "SOMA", "My Name Is Skrillex"), allMedia.map { it.title })
             assertTrue(allMedia[0] is Artist)
             assertTrue(allMedia[1] is Playlist)
@@ -234,7 +240,7 @@ class SoundCloudSearchTest {
 
             // Tracks tab exposes inline # Tag chips + Added/Length/License groups in Filter sheet
             val tracksPage = extension.searchResults("skrillex", Tab("tracks", "Tracks"))
-            assertEquals(listOf("My Name Is Skrillex"), tracksPage.items.map { (it as StandardFeedItem.Media).item.title })
+            assertEquals(listOf("My Name Is Skrillex"), tracksPage.items.map { (it as FeedItem.Media).item.title })
             val trackFilter = assertNotNull(tracksPage.buttons?.filter as? FeedFilter.Custom)
             val tagGroup = assertNotNull(trackFilter.groups.firstOrNull { it.id == "tag" } as? FeedFilterGroup.Single)
             assertTrue(tagGroup.inline, "Expected Tracks tag group to be inline")
@@ -273,11 +279,11 @@ class SoundCloudSearchTest {
 
             // Albums and Playlists tabs hit dedicated endpoints with inline Tag chips
             val albumsPage = extension.searchResults("skrillex", Tab("albums", "Albums"))
-            assertEquals(listOf("SOMA"), albumsPage.items.map { (it as StandardFeedItem.Media).item.title })
+            assertEquals(listOf("SOMA"), albumsPage.items.map { (it as FeedItem.Media).item.title })
             assertTrue((albumsPage.buttons?.filter as FeedFilter.Custom).groups.single().inline)
 
             val playlistsPage = extension.searchResults("skrillex", Tab("playlists", "Playlists"))
-            assertEquals(listOf("Don't Get Too Close"), playlistsPage.items.map { (it as StandardFeedItem.Media).item.title })
+            assertEquals(listOf("Don't Get Too Close"), playlistsPage.items.map { (it as FeedItem.Media).item.title })
             assertTrue((playlistsPage.buttons?.filter as FeedFilter.Custom).groups.single().inline)
         }
     }
@@ -310,11 +316,14 @@ class SoundCloudSearchTest {
             configure = {
                 configureSoundCloud()
                 setting("hide_snip", false)
-                credential("auth_token:111111", "token-account-a")
+                account(
+                    account = Account(id = "111111", name = "Vump"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "token-account-a"),
+                )
                 http { req -> handleHttp(req.url) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"))
+            extension.notifyAccountChanged(Account(id = "111111", name = "Vump"), accounts.getSecrets("111111"))
 
             val initial = extension.quickSearch("midnight").filterIsInstance<QuickSearchItem.Media>()
             assertEquals(listOf("Midnight Mix Full", "Midnight Mix Preview"), initial.map { it.item.title })

@@ -1,6 +1,5 @@
 package dev.brahmkshatriya.echo.extension.soundcloud
 
-import dev.brahmkshatriya.echo.dsl.EchoCredentials
 import dev.brahmkshatriya.echo.dsl.EchoLogger
 import dev.brahmkshatriya.echo.dsl.EchoStorage
 import dev.brahmkshatriya.echo.dsl.EchoWebView
@@ -41,7 +40,6 @@ internal enum class AuthMode {
 internal class SoundCloudHttpClient(
     private val http: HttpClient,
     private val storage: EchoStorage,
-    credentials: EchoCredentials,
     internal val log: EchoLogger,
     private val tokenManager: SoundCloudTokenManager,
     webView: EchoWebView? = null,
@@ -53,13 +51,11 @@ internal class SoundCloudHttpClient(
     private var verifiedClientId: String? = null
     private var verifiedClientIdAtMs: Long = 0L
 
-
     internal var appVersion: String? = null
         private set
 
     private val dataDome = SoundCloudDataDome(
         storage = storage,
-        credentials = credentials,
         log = log,
         webView = webView,
     )
@@ -104,8 +100,8 @@ internal class SoundCloudHttpClient(
         refreshClientId()
     }
 
-    suspend fun onAccountChanged(account: Account?) {
-        tokenManager.onAccountChanged(account)
+    suspend fun onAccountChanged(account: Account?, secrets: Map<String, String> = emptyMap()) {
+        tokenManager.onAccountChanged(account, secrets)
         dataDome.onAccountChanged(account?.id)
     }
 
@@ -143,14 +139,13 @@ internal class SoundCloudHttpClient(
         val cookieNames = orderedCookies.map { it.name }.distinct().sorted().joinToString(",")
         log.info("SoundCloud web login captured cookies=[$cookieNames] hasRefreshToken=${capturedRefreshToken != null}")
         val mobile = SoundCloudSession.extractUrlHost(result.finalUrl) == "m.soundcloud.com"
-        val authResult = authenticate(
+        return authenticate(
             token = token,
             refreshToken = capturedRefreshToken,
             mobile = mobile,
             userAgentOverride = loginMetadata.userAgent,
             datadomeCookieOverride = loginMetadata.cookie,
         )
-        return authResult
     }
 
     suspend fun submitFormLogin(values: Map<String, String>): AuthResult {
@@ -212,7 +207,7 @@ internal class SoundCloudHttpClient(
                 markClientIdVerified(effectiveClientId)
                 storage.writePersistentTextQuietly(SoundCloudApi.CLIENT_ID_KEY, effectiveClientId)
             }
-            tokenManager.saveAuthenticatedSession(
+            val sessionSecrets = tokenManager.saveAuthenticatedSession(
                 account = account,
                 accessToken = token,
                 refreshToken = refreshToken,
@@ -226,7 +221,7 @@ internal class SoundCloudHttpClient(
                 ),
             )
             dataDome.captureFromResponse(response, account.id)
-            return AuthResult(account = account)
+            return AuthResult(account = account, secrets = sessionSecrets)
         }
         throw EchoError.LoginRequired.asException("SoundCloud login verification failed")
     }
@@ -691,15 +686,12 @@ internal class SoundCloudHttpClient(
         if (firstResp.status.value !in AUTH_RETRY_STATUSES) return null
 
         val firstRetry = refreshAndRetryIfClientIdChanged(urlTemplate, useAuth, firstResp.status.value, send)
-        var lastStatus: Int
-        var clientIdProbed: Boolean
-        when (firstRetry) {
+        val failedRetry = when (firstRetry) {
             is RetryOutcome.Success -> return firstRetry.body
-            is RetryOutcome.Failed -> {
-                lastStatus = firstRetry.status
-                clientIdProbed = firstRetry.probedClientId
-            }
+            is RetryOutcome.Failed -> firstRetry
         }
+        var lastStatus = failedRetry.status
+        val clientIdProbed = failedRetry.probedClientId
         if (useAuth && lastStatus == 401 && tokenManager.refreshAccessToken(failedToken = tokenUsed)) {
             val refreshedResp = send(applyClientId(urlTemplate), true)
             if (refreshedResp != null) {
@@ -1049,11 +1041,14 @@ internal class SoundCloudHttpClient(
             else -> " (HTTP $status)"
         }
         val message = "SoundCloud $actionName failed$detail"
-        val error = when {
-            status == 401 -> EchoError.LoginRequired
-            status == 403 && isDataDome -> EchoError.Network(statusCode = status, message = message)
-            status == 403 -> EchoError.Unauthorized
-            status == 429 -> EchoError.RateLimited(retryAfterMs = parseRetryAfterMs(resp))
+        val error = when (status) {
+            401 -> EchoError.LoginRequired
+            403 -> if (isDataDome) {
+                EchoError.Network(statusCode = status, message = message)
+            } else {
+                EchoError.Unauthorized
+            }
+            429 -> EchoError.RateLimited(retryAfterMs = parseRetryAfterMs(resp))
             else -> EchoError.Network(statusCode = status, message = message)
         }
         throw error.asException(message)
@@ -1077,12 +1072,12 @@ internal class SoundCloudHttpClient(
     private fun prioritizeWebViewCookies(cookiesByUrl: Map<String, List<WebCookie>>): List<WebCookie> {
         val primary = mutableListOf<WebCookie>()
         val secondary = mutableListOf<WebCookie>()
-        for ((url, cookies) in cookiesByUrl) {
-            val host = SoundCloudSession.extractUrlHost(url)
+        for (entry in cookiesByUrl) {
+            val host = SoundCloudSession.extractUrlHost(entry.key)
             if (host == "soundcloud.com" || host == "www.soundcloud.com") {
-                primary += cookies
+                primary += entry.value
             } else {
-                secondary += cookies
+                secondary += entry.value
             }
         }
         return primary + secondary

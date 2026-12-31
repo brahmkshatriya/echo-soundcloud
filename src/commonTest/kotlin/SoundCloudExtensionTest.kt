@@ -6,13 +6,13 @@ import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.DeepLinkTarget
 import dev.brahmkshatriya.echo.models.EchoError
 import dev.brahmkshatriya.echo.models.EchoException
+import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.FeedRef
 import dev.brahmkshatriya.echo.models.ImageSource
 import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.Playability
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Radio
-import dev.brahmkshatriya.echo.models.StandardFeedItem
 import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
@@ -70,8 +70,12 @@ class SoundCloudExtensionTest {
                 }
             },
         ) {
-            credentials.putSecret("auth_token:999", "expired-token")
-            extension.notifyAccountChanged(Account(id = "999", name = "Me"))
+            accounts.upsert(
+                account = Account(id = "999", name = "Me"),
+                secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "expired-token"),
+                replaceSecrets = true,
+                select = true,
+            )
             val err = assertFailsWith<EchoException> { extension.homePage() }
             assertEquals(EchoError.LoginRequired, err.error)
             assertTrue(coldUrls.any { "/tracks?ids=1" in it }, "Expected lightweight client_id probe, got: $coldUrls")
@@ -93,7 +97,7 @@ class SoundCloudExtensionTest {
 
         // Discover parses playlists, editorial single-playlist TrackList + more, and system-playlist
         val discover = extension.homePage()
-        val spotlight = discover.items.filterIsInstance<StandardFeedItem.TrackList>()
+        val spotlight = discover.items.filterIsInstance<FeedItem.TrackList>()
             .firstOrNull { it.title == "Our Editor's Latest Discoveries" }
         assertNotNull(spotlight, "Expected single-playlist spotlight rendered as TrackList")
         assertEquals("The Upload", spotlight.subtitle)
@@ -107,10 +111,10 @@ class SoundCloudExtensionTest {
         assertEquals(2, morePage.items.size)
         assertEquals(
             Playability.RegionLocked,
-            ((morePage.items[1] as StandardFeedItem.Media).item as Track).playability,
+            ((morePage.items[1] as FeedItem.Media).item as Track).playability,
         )
 
-        val trendingByGenre = discover.items.filterIsInstance<StandardFeedItem.Section>()
+        val trendingByGenre = discover.items.filterIsInstance<FeedItem.Section>()
             .firstOrNull { it.title == "Trending by genre" }
         assertNotNull(trendingByGenre, "Expected Trending by genre section")
         val trapPlaylist = assertNotNull(trendingByGenre.items.firstOrNull() as? Playlist, "Expected Trap system-playlist")
@@ -137,7 +141,7 @@ class SoundCloudExtensionTest {
         assertEquals(emptyList(), extension.searchTabs(""))
         assertEquals(listOf("all", "tracks", "users", "albums", "playlists"), extension.searchTabs("voltra").map { it.id })
         val charts = extension.searchResults("")
-        assertEquals("Music Charts US", (charts.items.firstOrNull() as? StandardFeedItem.Section)?.title)
+        assertEquals("Music Charts US", (charts.items.firstOrNull() as? FeedItem.Section)?.title)
     }
 
     private suspend fun EchoTestRuntime.verifyTrackFeedShelves() {
@@ -145,37 +149,37 @@ class SoundCloudExtensionTest {
             extra("tag_list", """Stariah "Future Bass" Mix""")
         }
         val trackFeed = extension.loadTrackFeed(showcaseTrack)
-        val topFans = trackFeed.items.filterIsInstance<StandardFeedItem.Section>().firstOrNull { it.id == "top_fans" }
+        val topFans = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "top_fans" }
         assertNotNull(topFans, "Expected top_fans section, got: ${trackFeed.items.map { it.id }}")
         val topFan = assertNotNull(topFans.items.firstOrNull() as? Artist, "Expected topFan artist")
         assertEquals("1034301232", topFan.id)
         assertEquals("xxxxxX?", topFan.name)
         assertEquals("#1 · 41 plays", topFan.subtitle)
 
-        val firstFans = trackFeed.items.filterIsInstance<StandardFeedItem.Section>().firstOrNull { it.id == "first_fans" }
+        val firstFans = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "first_fans" }
         assertNotNull(firstFans, "Expected first_fans section")
         assertEquals("Fans who played in the first 7 days", firstFans.subtitle)
         val firstFan = assertNotNull(firstFans.items.firstOrNull() as? Artist, "Expected firstFan artist")
         assertEquals("Josiah/redsin", firstFan.name)
         assertEquals("#1 · 22 plays", firstFan.subtitle)
 
-        val relatedShelf = trackFeed.items.filterIsInstance<StandardFeedItem.TrackList>().firstOrNull { it.id == "related_tracks" }
+        val relatedShelf = trackFeed.items.filterIsInstance<FeedItem.TrackList>().firstOrNull { it.id == "related_tracks" }
         assertNotNull(relatedShelf, "Expected related_tracks shelf")
         assertEquals("Music's Dead", relatedShelf.tracks.first().title)
         val relatedMore = extension.loadFeed(assertNotNull(relatedShelf.more, "Expected relatedShelf.more"))
         assertEquals(1, relatedMore.items.size)
 
-        val playlistsShelf = trackFeed.items.filterIsInstance<StandardFeedItem.Section>().firstOrNull { it.id == "in_playlists" }
+        val playlistsShelf = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "in_playlists" }
         assertNotNull(playlistsShelf, "Expected in_playlists shelf")
         assertEquals("2026 Showcase", (playlistsShelf.items.first() as Playlist).title)
         val playlistsMore = extension.loadFeed(assertNotNull(playlistsShelf.more, "Expected playlistsShelf.more"))
         assertEquals(1, playlistsMore.items.size)
 
-        val tagsShelf = trackFeed.items.filterIsInstance<StandardFeedItem.Categories>().firstOrNull { it.id == "track_tags" }
+        val tagsShelf = trackFeed.items.filterIsInstance<FeedItem.Categories>().firstOrNull { it.id == "track_tags" }
         assertNotNull(tagsShelf, "Expected track_tags shelf")
         assertEquals(listOf("#Stariah", "#Future Bass", "#Mix"), tagsShelf.categories.map { it.title })
         val stariahTagFeed = extension.loadFeed(assertNotNull(tagsShelf.categories.first().feed, "Expected tag feed ref"))
-        assertEquals("Stariah - Only U", ((stariahTagFeed.items.first() as StandardFeedItem.Media).item as Track).title)
+        assertEquals("Stariah - Only U", ((stariahTagFeed.items.first() as FeedItem.Media).item as Track).title)
     }
 
     private suspend fun EchoTestRuntime.verifyArtistProfileAndStation() {
@@ -188,23 +192,23 @@ class SoundCloudExtensionTest {
         )
         val allTab = extension.loadArtistFeed(voltra, Tab("all", "All"))
         assertTrue(
-            allTab.items.filterIsInstance<StandardFeedItem.Header>().any { it.title == "Spotlight" },
+            allTab.items.filterIsInstance<FeedItem.Header>().any { it.title == "Spotlight" },
             "Expected Spotlight header in All tab",
         )
         assertTrue(
-            allTab.items.filterIsInstance<StandardFeedItem.Header>().any { it.title == "Recent" },
+            allTab.items.filterIsInstance<FeedItem.Header>().any { it.title == "Recent" },
             "Expected Recent header in All tab",
         )
         val popularTab = extension.loadArtistFeed(voltra, Tab("popular", "Popular tracks"))
-        assertEquals("LONE VOID", ((popularTab.items.first() as StandardFeedItem.Media).item as Track).title)
+        assertEquals("LONE VOID", ((popularTab.items.first() as FeedItem.Media).item as Track).title)
         val tracksTab = extension.loadArtistFeed(voltra, Tab("tracks", "Tracks"))
-        assertEquals("SNOWBLIND (VOLTRA & EMPLEXX REMIX)", ((tracksTab.items.first() as StandardFeedItem.Media).item as Track).title)
+        assertEquals("SNOWBLIND (VOLTRA & EMPLEXX REMIX)", ((tracksTab.items.first() as FeedItem.Media).item as Track).title)
         val albumsTab = extension.loadArtistFeed(voltra, Tab("albums", "Albums"))
-        assertEquals("LUMA", ((albumsTab.items.first() as StandardFeedItem.Media).item as Playlist).title)
+        assertEquals("LUMA", ((albumsTab.items.first() as FeedItem.Media).item as Playlist).title)
         val playlistsTab = extension.loadArtistFeed(voltra, Tab("playlists", "Playlists"))
-        assertEquals("Voltra Selects", ((playlistsTab.items.first() as StandardFeedItem.Media).item as Playlist).title)
+        assertEquals("Voltra Selects", ((playlistsTab.items.first() as FeedItem.Media).item as Playlist).title)
         val repostsTab = extension.loadArtistFeed(voltra, Tab("reposts", "Reposts"))
-        assertEquals("Reposted Track", ((repostsTab.items.first() as StandardFeedItem.Media).item as Track).title)
+        assertEquals("Reposted Track", ((repostsTab.items.first() as FeedItem.Media).item as Track).title)
 
         val artistStation = extension.radioFrom(voltra)
         assertEquals("voltra Station", artistStation.title)
@@ -257,19 +261,23 @@ class SoundCloudExtensionTest {
     }
 
     private suspend fun EchoTestRuntime.verifyAuthenticatedLibraryAndSocial() {
-        credentials.putSecret("auth_token:999", "test-token")
-        extension.notifyAccountChanged(Account(id = "999", name = "Me"))
+        accounts.upsert(
+            account = Account(id = "999", name = "Me"),
+            secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "test-token"),
+            replaceSecrets = true,
+            select = true,
+        )
         assertEquals(emptyList(), extension.homeTabs())
         assertEquals(listOf("charts", "feed"), extension.searchTabs("").map { it.id })
 
         val authedDiscover = extension.homePage()
         assertTrue(
-            authedDiscover.items.filterIsInstance<StandardFeedItem.Section>()
+            authedDiscover.items.filterIsInstance<FeedItem.Section>()
                 .any { it.title == "Artists to Follow" && it.items.firstOrNull() is Artist },
         )
 
         val authedCharts = extension.searchResults("", Tab("charts", "Charts"))
-        assertEquals("Music Charts US", (authedCharts.items.firstOrNull() as? StandardFeedItem.Section)?.title)
+        assertEquals("Music Charts US", (authedCharts.items.firstOrNull() as? FeedItem.Section)?.title)
 
         val streamPage = extension.searchResults("", Tab("feed", "Feed"))
         assertEquals(2, streamPage.items.size)
@@ -279,18 +287,18 @@ class SoundCloudExtensionTest {
             extension.libraryTabs().map { it.id },
         )
         val libOverview = extension.libraryPage(Tab("overview", "Overview"))
-        val overviewTitles = libOverview.items.filterIsInstance<StandardFeedItem.Section>().map { it.title }
+        val overviewTitles = libOverview.items.filterIsInstance<FeedItem.Section>().map { it.title }
         assertEquals(
             listOf("Recently played", "Likes", "Playlists", "Albums", "Stations", "Following"),
             overviewTitles,
         )
-        val recentShelf = libOverview.items.filterIsInstance<StandardFeedItem.Section>().first()
+        val recentShelf = libOverview.items.filterIsInstance<FeedItem.Section>().first()
         assertEquals(2, recentShelf.items.size, "Expected duplicate recently played context coalesced")
         val recentMore = extension.loadFeed(assertNotNull(recentShelf.more, "Expected recently played more FeedRef"))
         assertEquals(2, recentMore.items.size)
 
         val libLikes = extension.libraryPage(Tab("likes", "Likes"))
-        val likedTrack = (libLikes.items.first() as StandardFeedItem.Media).item as Track
+        val likedTrack = (libLikes.items.first() as FeedItem.Media).item as Track
         assertEquals("Liked Song", likedTrack.title)
         assertTrue(extension.isLiked(likedTrack), "Expected liked song from /me/track_likes/ids to report isLiked=true")
         val unlikedTrack = track("6102", "New Song")
@@ -301,7 +309,7 @@ class SoundCloudExtensionTest {
         assertTrue(extension.isFollowing(followedArtist), "Expected followed artist from followings/ids to report true")
 
         val libPlaylists = extension.libraryPage(Tab("playlists", "Playlists"))
-        val parsedLibPlaylists = libPlaylists.items.map { (it as StandardFeedItem.Media).item as Playlist }
+        val parsedLibPlaylists = libPlaylists.items.map { (it as FeedItem.Media).item as Playlist }
         assertEquals(listOf("My Favorites", "Trap"), parsedLibPlaylists.map { it.title })
         assertEquals(
             "https://i1.sndcdn.com/artworks-3101-t500x500.jpg",
@@ -311,24 +319,24 @@ class SoundCloudExtensionTest {
         val libAlbums = extension.libraryPage(Tab("albums", "Albums"))
         assertEquals(
             listOf("Favorite Album"),
-            libAlbums.items.map { ((it as StandardFeedItem.Media).item as Playlist).title },
+            libAlbums.items.map { ((it as FeedItem.Media).item as Playlist).title },
         )
         val libStations = extension.libraryPage(Tab("stations", "Stations"))
         assertEquals(
             listOf("voltra Station"),
-            libStations.items.map { ((it as StandardFeedItem.Media).item as Radio).title },
+            libStations.items.map { ((it as FeedItem.Media).item as Radio).title },
         )
         val libFollowing = extension.libraryPage(Tab("following", "Following"))
-        assertEquals("Followed Creator", ((libFollowing.items.first() as StandardFeedItem.Media).item as Artist).name)
+        assertEquals("Followed Creator", ((libFollowing.items.first() as FeedItem.Media).item as Artist).name)
         val libHistory = extension.libraryPage(Tab("history", "History"))
-        assertEquals("Recent Song", ((libHistory.items.first() as StandardFeedItem.Media).item as Track).title)
+        assertEquals("Recent Song", ((libHistory.items.first() as FeedItem.Media).item as Track).title)
     }
 
     private suspend fun EchoTestRuntime.verifyExpiredTokenHandling(requestedUrls: MutableList<String>) {
         // Expired OAuth token prompts LoginRequired on Discover, Empty-Search Charts, Feed, and Library without scraping soundcloud.com
         requestedUrls.clear()
-        credentials.putSecret("auth_token:999", "expired-token")
-        extension.notifyAccountChanged(Account(id = "999", name = "Me"))
+        accounts.putSecret(SoundCloudTokenManager.AUTH_TOKEN_KEY, "expired-token", "999")
+        extension.notifyAccountChanged(Account(id = "999", name = "Me"), accounts.getSecrets("999"))
         val expiredDiscoverErr = assertFailsWith<EchoException> { extension.homePage() }
         assertEquals(EchoError.LoginRequired, expiredDiscoverErr.error)
         val expiredChartsErr = assertFailsWith<EchoException> { extension.searchResults("") }
@@ -354,7 +362,7 @@ class SoundCloudExtensionTest {
             assertTrue(home.items.isNotEmpty(), "Expected Discover homePage() to return shelves")
 
             val systemPlaylist = home.items
-                .filterIsInstance<StandardFeedItem.Section>()
+                .filterIsInstance<FeedItem.Section>()
                 .flatMap { it.items }
                 .filterIsInstance<Playlist>()
                 .firstOrNull { it.extras["kind"] == "system-playlist" }
@@ -379,7 +387,7 @@ class SoundCloudExtensionTest {
             assertTrue(trackFeed.items.any { it.id == "first_fans" }, "Expected First Fans in live track feed, got: ${trackFeed.items.map { it.id }}")
             assertTrue(trackFeed.items.any { it.id == "related_tracks" }, "Expected Related Tracks in live track feed")
             assertTrue(trackFeed.items.any { it.id == "in_playlists" }, "Expected In Playlists in live track feed")
-            val tagsShelf = trackFeed.items.filterIsInstance<StandardFeedItem.Categories>().firstOrNull { it.id == "track_tags" }
+            val tagsShelf = trackFeed.items.filterIsInstance<FeedItem.Categories>().firstOrNull { it.id == "track_tags" }
             assertNotNull(tagsShelf, "Expected Tags shelf in live track feed")
             assertTrue(tagsShelf.categories.isNotEmpty(), "Expected at least one tag chip")
             val tagFeed = extension.loadFeed(assertNotNull(tagsShelf.categories.first().feed))
@@ -474,17 +482,21 @@ class SoundCloudExtensionTest {
                 http { req -> handleCoalesceHttp(req.url) }
             },
         ) {
-            credentials.putSecret("auth_token:999", "valid-token")
-            extension.notifyAccountChanged(Account(id = "999", name = "Vump"))
+            accounts.upsert(
+                account = Account(id = "999", name = "Vump"),
+                secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "valid-token"),
+                replaceSecrets = true,
+                select = true,
+            )
 
             val discover = extension.homePage()
             val recent = assertNotNull(
-                discover.items.filterIsInstance<StandardFeedItem.Section>().firstOrNull { it.title == "Recently Played" },
+                discover.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.title == "Recently Played" },
             )
             assertEquals(listOf("Your 2022 Playback", "Dubstep Favorites"), recent.items.map { it.title })
 
             val history = extension.libraryPage(Tab("history", "History"))
-            val historyTracks = history.items.filterIsInstance<StandardFeedItem.Media>().map { it.item.title }
+            val historyTracks = history.items.filterIsInstance<FeedItem.Media>().map { it.item.title }
             assertEquals(listOf("Track A", "Track B"), historyTracks)
         }
     }
@@ -618,41 +630,41 @@ class SoundCloudExtensionTest {
         ) {
             val colonTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=1:23")
             val colonTrack = (colonTarget as? DeepLinkTarget.Media)?.item as? Track
-            assertEquals(83_000L, colonTrack?.startMs)
+            assertEquals(83_000L, colonTrack?.playedDurationMs)
             assertTrue(
                 "#" !in seenResolveUrls.last() && "%23" !in seenResolveUrls.last(),
                 "Fragment must be stripped before calling /resolve",
             )
 
             val fractionalTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=0:12.5")
-            assertEquals(12_500L, ((fractionalTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertEquals(12_500L, ((fractionalTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val hmsTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=0:02:05")
-            assertEquals(125_000L, ((hmsTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertEquals(125_000L, ((hmsTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val unitTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=1m30s")
-            assertEquals(90_000L, ((unitTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertEquals(90_000L, ((unitTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val queryTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song?in=artist/sets/mix&t=45s")
-            assertEquals(45_000L, ((queryTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertEquals(45_000L, ((queryTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val shortLinkTarget = extension.resolveLink("https://on.soundcloud.com/tslink#t=2:00")
-            assertEquals(120_000L, ((shortLinkTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertEquals(120_000L, ((shortLinkTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val customSchemeTarget = extension.resolveLink("soundcloud://tracks/602#t=35")
-            assertEquals(35_000L, ((customSchemeTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertEquals(35_000L, ((customSchemeTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val zeroTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=0:00")
-            assertNull(((zeroTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertNull(((zeroTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val pastEndTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=10:00")
-            assertNull(((pastEndTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertNull(((pastEndTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
             val invalidTarget = extension.resolveLink("https://soundcloud.com/artist/ts-song#t=not-a-time")
-            assertNull(((invalidTarget as? DeepLinkTarget.Media)?.item as? Track)?.startMs)
+            assertNull(((invalidTarget as? DeepLinkTarget.Media)?.item as? Track)?.playedDurationMs)
 
-            val loaded = extension.loadTrack(track("602", "Custom Scheme Song") { startMs = 35_000L })
-            assertEquals(35_000L, loaded.startMs)
+            val loaded = extension.loadTrack(track("602", "Custom Scheme Song") { playedDurationMs = 35_000L })
+            assertEquals(35_000L, loaded.playedDurationMs)
         }
     }
 
@@ -681,8 +693,12 @@ class SoundCloudExtensionTest {
                 http { req -> handleHttp(req.url) }
             },
         ) {
-            credentials.putSecret("auth_token:999", "valid-self-token")
-            extension.notifyAccountChanged(account)
+            accounts.upsert(
+                account = account,
+                secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "valid-self-token"),
+                replaceSecrets = true,
+                select = true,
+            )
 
             val selfArtist = extension.loadArtist(artist("999", "SelfUser"))
             assertTrue(ItemAction.Follow !in selfArtist.actions, "Self profile must not expose ItemAction.Follow")
@@ -815,11 +831,14 @@ class SoundCloudExtensionTest {
             start = false,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:999", "valid-token")
+                account(
+                    account = Account(id = "999", name = "User"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "valid-token"),
+                )
                 http { req -> handleHttp(req.url) }
             },
         ) {
-            extension.notifyAccountChanged(Account(id = "999", name = "User"))
+            extension.notifyAccountChanged(Account(id = "999", name = "User"), accounts.getSecrets("999"))
 
             // Private playlist preserves secret_token and reuses freshly cached tracks on immediate page-0 load
             val stub = playlist("4040", "Secret Mix") { extra("secret_token", "s-priv123") }
@@ -848,7 +867,7 @@ class SoundCloudExtensionTest {
 
             // Artist All tab deduplicates spotlight items from recent stream
             val artistAll = extension.loadArtistFeed(artist("50", "Artist"), Tab("all", "All"))
-            val mediaIds = artistAll.items.filterIsInstance<StandardFeedItem.Media>().map { it.item.id }
+            val mediaIds = artistAll.items.filterIsInstance<FeedItem.Media>().map { it.item.id }
             assertEquals(listOf("901", "902"), mediaIds)
 
             // Unsupported Actionable type in radioFrom throws EchoError.NotSupported

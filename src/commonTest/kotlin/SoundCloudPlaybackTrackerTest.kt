@@ -57,7 +57,10 @@ class SoundCloudPlaybackTrackerTest {
             start = true,
             configure = {
                 configureSoundCloud()
-                credential("auth_token:900", "sc-live-oauth-token")
+                account(
+                    account = Account(id = "900", name = "Listener"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "sc-live-oauth-token"),
+                )
                 http { req ->
                     handleTrackerHttp(req.method, req.url, req.header("Authorization"), req.body.decodeToString())
                 }
@@ -67,7 +70,7 @@ class SoundCloudPlaybackTrackerTest {
             assertTrue(Capability.TrackerMark in extension.capabilities)
             assertEquals(TrackerScope.OwnExtension, extension.trackerScope)
 
-            extension.notifyAccountChanged(Account(id = "900", name = "Listener"))
+            extension.notifyAccountChanged(Account(id = "900", name = "Listener"), accounts.getSecrets("900"))
 
             val loaded = extension.loadTrack(track("24715050", "Cinema"))
             assertEquals("jwt-track-auth-123", loaded.extras["track_authorization"])
@@ -283,7 +286,10 @@ class SoundCloudPlaybackTrackerTest {
             configure = {
                 configureSoundCloud()
                 setting("track_playback", false)
-                credential("auth_token:900", "sc-live-oauth-token")
+                account(
+                    account = Account(id = "900", name = "Listener"),
+                    secrets = mapOf(SoundCloudTokenManager.AUTH_TOKEN_KEY to "sc-live-oauth-token"),
+                )
                 http { req -> handleHttp(req.method, req.url) }
             },
         ) {
@@ -293,7 +299,7 @@ class SoundCloudPlaybackTrackerTest {
             assertNotNull(toggle, "Expected track_playback switch in settings schema")
             assertEquals(true, toggle.default)
 
-            extension.notifyAccountChanged(Account(id = "900", name = "Listener"))
+            extension.notifyAccountChanged(Account(id = "900", name = "Listener"), accounts.getSecrets("900"))
             val sampleTrack = track("24715050", "Cinema") {
                 durationMs = 307_977L
                 artist("856062", "Skrillex")

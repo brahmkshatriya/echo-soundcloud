@@ -1,5 +1,5 @@
 plugins {
-    id("dev.brahmkshatriya.echo.wasm") version "1.0.0"
+    id("dev.brahmkshatriya.echo.wasm") version "1.1.1"
 }
 
 echoExtensionRepo {
@@ -18,8 +18,6 @@ echoExtensionRepo {
         tags("music", "streaming", "soundcloud")
         permissions {
             http("soundcloud.com", "*.soundcloud.com", "sndcdn.com", "*.sndcdn.com")
-            storage()
-            credentials()
             webView(
                 "soundcloud.com",
                 "*.soundcloud.com",
