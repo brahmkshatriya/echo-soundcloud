@@ -17,6 +17,8 @@ import dev.brahmkshatriya.echo.models.StreamMedia
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.artist
+import dev.brahmkshatriya.echo.models.categories
+import dev.brahmkshatriya.echo.models.mediaItems
 import dev.brahmkshatriya.echo.models.playlist
 import dev.brahmkshatriya.echo.models.track
 import dev.brahmkshatriya.echo.testing.EchoTestHttpResponse
@@ -95,13 +97,13 @@ class SoundCloudExtensionTest {
         }
         assertEquals(EchoError.LoginRequired, feedError.error)
 
-        // Discover parses playlists, editorial single-playlist TrackList + more, and system-playlist
+        // Discover parses playlists, editorial single-playlist track section + more, and system-playlist
         val discover = extension.homePage()
-        val spotlight = discover.items.filterIsInstance<FeedItem.TrackList>()
+        val spotlight = discover.items.filterIsInstance<FeedItem.Section>()
             .firstOrNull { it.title == "Our Editor's Latest Discoveries" }
-        assertNotNull(spotlight, "Expected single-playlist spotlight rendered as TrackList")
+        assertNotNull(spotlight, "Expected single-playlist spotlight rendered as Section")
         assertEquals("The Upload", spotlight.subtitle)
-        assertEquals(1, spotlight.tracks.size)
+        assertEquals(1, spotlight.mediaItems().filterIsInstance<Track>().size)
         val moreRef = assertNotNull(spotlight.more, "Expected spotlight.more FeedRef")
         assertEquals(
             "https://soundcloud.com/soundcloud-stories/sets/the-upload",
@@ -117,7 +119,7 @@ class SoundCloudExtensionTest {
         val trendingByGenre = discover.items.filterIsInstance<FeedItem.Section>()
             .firstOrNull { it.title == "Trending by genre" }
         assertNotNull(trendingByGenre, "Expected Trending by genre section")
-        val trapPlaylist = assertNotNull(trendingByGenre.items.firstOrNull() as? Playlist, "Expected Trap system-playlist")
+        val trapPlaylist = assertNotNull(trendingByGenre.mediaItems().firstOrNull() as? Playlist, "Expected Trap system-playlist")
         assertEquals("soundcloud:system-playlists:trending-by-genre:trap", trapPlaylist.id)
         assertEquals("https://i1.sndcdn.com/artworks-trap-t500x500.jpg", (trapPlaylist.cover as? ImageSource.Url)?.url)
 
@@ -151,7 +153,7 @@ class SoundCloudExtensionTest {
         val trackFeed = extension.loadTrackFeed(showcaseTrack)
         val topFans = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "top_fans" }
         assertNotNull(topFans, "Expected top_fans section, got: ${trackFeed.items.map { it.id }}")
-        val topFan = assertNotNull(topFans.items.firstOrNull() as? Artist, "Expected topFan artist")
+        val topFan = assertNotNull(topFans.mediaItems().firstOrNull() as? Artist, "Expected topFan artist")
         assertEquals("1034301232", topFan.id)
         assertEquals("xxxxxX?", topFan.name)
         assertEquals("#1 · 41 plays", topFan.subtitle)
@@ -159,26 +161,26 @@ class SoundCloudExtensionTest {
         val firstFans = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "first_fans" }
         assertNotNull(firstFans, "Expected first_fans section")
         assertEquals("Fans who played in the first 7 days", firstFans.subtitle)
-        val firstFan = assertNotNull(firstFans.items.firstOrNull() as? Artist, "Expected firstFan artist")
+        val firstFan = assertNotNull(firstFans.mediaItems().firstOrNull() as? Artist, "Expected firstFan artist")
         assertEquals("Josiah/redsin", firstFan.name)
         assertEquals("#1 · 22 plays", firstFan.subtitle)
 
-        val relatedShelf = trackFeed.items.filterIsInstance<FeedItem.TrackList>().firstOrNull { it.id == "related_tracks" }
+        val relatedShelf = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "related_tracks" }
         assertNotNull(relatedShelf, "Expected related_tracks shelf")
-        assertEquals("Music's Dead", relatedShelf.tracks.first().title)
+        assertEquals("Music's Dead", relatedShelf.mediaItems().filterIsInstance<Track>().first().title)
         val relatedMore = extension.loadFeed(assertNotNull(relatedShelf.more, "Expected relatedShelf.more"))
         assertEquals(1, relatedMore.items.size)
 
         val playlistsShelf = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "in_playlists" }
         assertNotNull(playlistsShelf, "Expected in_playlists shelf")
-        assertEquals("2026 Showcase", (playlistsShelf.items.first() as Playlist).title)
+        assertEquals("2026 Showcase", (playlistsShelf.mediaItems().first() as Playlist).title)
         val playlistsMore = extension.loadFeed(assertNotNull(playlistsShelf.more, "Expected playlistsShelf.more"))
         assertEquals(1, playlistsMore.items.size)
 
-        val tagsShelf = trackFeed.items.filterIsInstance<FeedItem.Categories>().firstOrNull { it.id == "track_tags" }
+        val tagsShelf = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "track_tags" }
         assertNotNull(tagsShelf, "Expected track_tags shelf")
-        assertEquals(listOf("#Stariah", "#Future Bass", "#Mix"), tagsShelf.categories.map { it.title })
-        val stariahTagFeed = extension.loadFeed(assertNotNull(tagsShelf.categories.first().feed, "Expected tag feed ref"))
+        assertEquals(listOf("#Stariah", "#Future Bass", "#Mix"), tagsShelf.categories().map { it.title })
+        val stariahTagFeed = extension.loadFeed(assertNotNull(tagsShelf.categories().first().feed, "Expected tag feed ref"))
         assertEquals("Stariah - Only U", ((stariahTagFeed.items.first() as FeedItem.Media).item as Track).title)
     }
 
@@ -273,7 +275,7 @@ class SoundCloudExtensionTest {
         val authedDiscover = extension.homePage()
         assertTrue(
             authedDiscover.items.filterIsInstance<FeedItem.Section>()
-                .any { it.title == "Artists to Follow" && it.items.firstOrNull() is Artist },
+                .any { it.title == "Artists to Follow" && it.mediaItems().firstOrNull() is Artist },
         )
 
         val authedCharts = extension.searchResults("", Tab("charts", "Charts"))
@@ -363,7 +365,7 @@ class SoundCloudExtensionTest {
 
             val systemPlaylist = home.items
                 .filterIsInstance<FeedItem.Section>()
-                .flatMap { it.items }
+                .flatMap { it.mediaItems() }
                 .filterIsInstance<Playlist>()
                 .firstOrNull { it.extras["kind"] == "system-playlist" }
             if (systemPlaylist != null) {
@@ -387,10 +389,10 @@ class SoundCloudExtensionTest {
             assertTrue(trackFeed.items.any { it.id == "first_fans" }, "Expected First Fans in live track feed, got: ${trackFeed.items.map { it.id }}")
             assertTrue(trackFeed.items.any { it.id == "related_tracks" }, "Expected Related Tracks in live track feed")
             assertTrue(trackFeed.items.any { it.id == "in_playlists" }, "Expected In Playlists in live track feed")
-            val tagsShelf = trackFeed.items.filterIsInstance<FeedItem.Categories>().firstOrNull { it.id == "track_tags" }
+            val tagsShelf = trackFeed.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.id == "track_tags" }
             assertNotNull(tagsShelf, "Expected Tags shelf in live track feed")
-            assertTrue(tagsShelf.categories.isNotEmpty(), "Expected at least one tag chip")
-            val tagFeed = extension.loadFeed(assertNotNull(tagsShelf.categories.first().feed))
+            assertTrue(tagsShelf.categories().isNotEmpty(), "Expected at least one tag chip")
+            val tagFeed = extension.loadFeed(assertNotNull(tagsShelf.categories().first().feed))
             assertTrue(tagFeed.items.isNotEmpty(), "Expected tracks from live tag feed")
 
             val suggestions = extension.quickSearch("electronic")
@@ -493,7 +495,7 @@ class SoundCloudExtensionTest {
             val recent = assertNotNull(
                 discover.items.filterIsInstance<FeedItem.Section>().firstOrNull { it.title == "Recently Played" },
             )
-            assertEquals(listOf("Your 2022 Playback", "Dubstep Favorites"), recent.items.map { it.title })
+            assertEquals(listOf("Your 2022 Playback", "Dubstep Favorites"), recent.mediaItems().map { it.title })
 
             val history = extension.libraryPage(Tab("history", "History"))
             val historyTracks = history.items.filterIsInstance<FeedItem.Media>().map { it.item.title }
@@ -742,13 +744,17 @@ class SoundCloudExtensionTest {
             put("media", buildJsonObject { put("transcodings", transcodings) })
         }
 
-        fun handleHttp(url: String): EchoTestHttpResponse = when {
-            url.contains("/tracks/707") -> jsonResponse(trackJson)
-            url.contains("/media/1/mp3/stream/progressive") -> jsonResponse(
-                """{"url":"https://cf-media.sndcdn.com/track-707.mp3"}""",
-            )
-            url.contains("/media/1/") -> jsonResponse("""{"error":"unavailable"}""", statusCode = 404)
-            else -> emptyCollectionResponse()
+        val seenUrls = mutableListOf<String>()
+        fun handleHttp(url: String): EchoTestHttpResponse {
+            seenUrls += url
+            return when {
+                url.contains("/tracks/707") -> jsonResponse(trackJson)
+                url.contains("/media/1/mp3/stream/progressive") -> jsonResponse(
+                    """{"url":"https://cf-media.sndcdn.com/track-707.mp3"}""",
+                )
+                url.contains("/media/1/") -> jsonResponse("""{"error":"unavailable"}""", statusCode = 404)
+                else -> emptyCollectionResponse()
+            }
         }
 
         soundcloud.test(
@@ -770,6 +776,15 @@ class SoundCloudExtensionTest {
             val httpMedia = assertIs<StreamMedia.Http>(resolved)
             assertEquals("https://cf-media.sndcdn.com/track-707.mp3", httpMedia.url)
             assertEquals(StreamMedia.Http.Format.Progressive, httpMedia.format)
+            assertTrue(
+                seenUrls.none { it == SoundCloudApi.WEB_HOME_URL || "sndcdn.com/assets/" in it },
+                "404 transcoding must not scrape soundcloud.com/assets to refresh client_id: $seenUrls",
+            )
+            assertEquals(
+                1,
+                seenUrls.count { "/media/1/aac160/stream/hls" in it },
+                "Dead 404 transcoding should not be retried with unchanged track_authorization: $seenUrls",
+            )
         }
     }
 

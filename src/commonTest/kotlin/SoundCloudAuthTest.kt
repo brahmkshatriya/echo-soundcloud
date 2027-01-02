@@ -119,13 +119,13 @@ class SoundCloudAuthTest {
             assertTrue("client_id=JwtClientId1234567890abcd" in lastRefreshBody, lastRefreshBody)
             assertTrue("grant_type=refresh_token" in lastRefreshBody, lastRefreshBody)
             assertTrue("refresh_token=refresh-token-1" in lastRefreshBody, lastRefreshBody)
-            assertEquals("Refreshed Discover", (refreshedHome.items.first() as FeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (refreshedHome.items.first() as FeedItem.Section).title)
 
             // Reloading account picks up rotated tokens from account secrets
             extension.notifyAccountChanged(account, accounts.getSecrets(account.id))
             val afterReload = extension.homePage()
             assertEquals(1, refreshRequests, "Expected persisted rotated token to succeed without extra refresh")
-            assertEquals("Refreshed Discover", (afterReload.items.first() as FeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (afterReload.items.first() as FeedItem.Section).title)
 
             // Proactive refresh when stored JWT exp is in the past
             accounts.putSecret(SoundCloudTokenManager.AUTH_TOKEN_KEY, EXPIRED_JWT, account.id)
@@ -133,7 +133,7 @@ class SoundCloudAuthTest {
             val proactiveHome = extension.homePage()
             assertEquals(2, refreshRequests, "Expected proactive refresh for expired JWT")
             assertTrue("refresh_token=refresh-token-2" in lastRefreshBody, lastRefreshBody)
-            assertEquals("Refreshed Discover", (proactiveHome.items.first() as FeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (proactiveHome.items.first() as FeedItem.Section).title)
 
             // Revoked refresh token surfaces LoginRequired and deletes persisted refresh token
             activeAccessToken = "revoked-again"
@@ -192,8 +192,8 @@ class SoundCloudAuthTest {
                 val chartsDeferred = async { extension.searchResults("") }
                 val home = homeDeferred.await()
                 val charts = chartsDeferred.await()
-                assertEquals("Refreshed Discover", (home.items.first() as FeedItem.TrackList).title)
-                assertEquals("Refreshed Discover", (charts.items.first() as FeedItem.TrackList).title)
+                assertEquals("Refreshed Discover", (home.items.first() as FeedItem.Section).title)
+                assertEquals("Refreshed Discover", (charts.items.first() as FeedItem.Section).title)
             }
             assertEquals(1, refreshCalls, "Concurrent 401s must coalesce into one OAuth refresh")
             assertEquals("rt-2", accounts.getSecret(SoundCloudTokenManager.REFRESH_TOKEN_KEY, "777"))
@@ -283,12 +283,12 @@ class SoundCloudAuthTest {
         ) {
             extension.notifyAccountChanged(Account(id = "555", name = "SessionUser"), accounts.getSecrets("555"))
             val first = extension.homePage()
-            assertEquals("Refreshed Discover", (first.items.first() as FeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (first.items.first() as FeedItem.Section).title)
 
             // SoundCloud rotates client_id mid-session while verifiedClientId is warm
             activeClientId = rotatedClientId
             val recovered = extension.homePage()
-            assertEquals("Refreshed Discover", (recovered.items.first() as FeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (recovered.items.first() as FeedItem.Section).title)
             assertEquals(rotatedClientId, storage.readText(EchoStorage.StorageArea.Persistent, "client_id"))
         }
     }
@@ -468,13 +468,13 @@ class SoundCloudAuthTest {
             },
         ) {
             accounts.select("111111")
-            assertEquals("Account A Discover", (extension.homePage().items.first() as FeedItem.TrackList).title)
+            assertEquals("Account A Discover", (extension.homePage().items.first() as FeedItem.Section).title)
 
             accounts.select("222222")
-            assertEquals("Account B Discover", (extension.homePage().items.first() as FeedItem.TrackList).title)
+            assertEquals("Account B Discover", (extension.homePage().items.first() as FeedItem.Section).title)
 
             accounts.select(null)
-            assertEquals("Guest Discover", (extension.homePage().items.first() as FeedItem.TrackList).title)
+            assertEquals("Guest Discover", (extension.homePage().items.first() as FeedItem.Section).title)
 
             assertEquals(
                 listOf("OAuth token-account-a", "OAuth token-account-b", null),
@@ -833,7 +833,7 @@ class SoundCloudAuthTest {
             assertEquals(1, webViewCalls)
             assertEquals(0, homeScrapes)
             assertEquals(0, probeCalls)
-            assertEquals("Refreshed Discover", (recovered.items.first() as FeedItem.TrackList).title)
+            assertEquals("Refreshed Discover", (recovered.items.first() as FeedItem.Section).title)
             assertEquals(
                 listOf(null, null, "datadome=solved_dd_read"),
                 seenCookies,

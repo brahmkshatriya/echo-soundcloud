@@ -84,6 +84,16 @@ internal class SoundCloudHttpClient(
         val cachedBody: String? = null,
     )
 
+    private data class MediaResolveBodyResult(
+        val body: String? = null,
+        val authRejected: Boolean = false,
+    )
+
+    private data class MediaStreamResolveAttempt(
+        val url: String? = null,
+        val authRejected: Boolean = false,
+    )
+
     suspend fun initialize() {
         dataDome.initialize()
         val savedClientId = storage.readPersistentTextOrNull(SoundCloudApi.CLIENT_ID_KEY)
@@ -435,25 +445,42 @@ internal class SoundCloudHttpClient(
         targetUrl: String,
         trackAuth: String?,
         secretToken: String?,
-    ): String? {
+    ): String? = resolveMediaStreamUrlDetailed(targetUrl, trackAuth, secretToken).url
+
+    private suspend fun resolveMediaStreamUrlDetailed(
+        targetUrl: String,
+        trackAuth: String?,
+        secretToken: String?,
+    ): MediaStreamResolveAttempt {
         val fullUrl = buildMediaResolveUrl(targetUrl, trackAuth, secretToken)
         val usedToken = oauthToken
+        var authRejected = false
         var body = if (usedToken != null) {
-            resolveAuthenticatedMediaBody(fullUrl, usedToken)
+            val authed = resolveAuthenticatedMediaBody(fullUrl, usedToken)
+            if (authed.authRejected) authRejected = true
+            authed.body
         } else {
             null
         }
         if (body.isNullOrBlank()) {
             val publicResp = getMediaResolveResponse(fullUrl, includeAuth = false)
             if (publicResp != null) {
-                if (publicResp.status.value == 429) throw rateLimitedException(publicResp)
+                val status = publicResp.status.value
+                if (status == 429) throw rateLimitedException(publicResp)
                 if (publicResp.status.isSuccess()) {
+                    markClientIdVerified()
                     body = publicResp.readBodyTextOrEmpty()
+                    authRejected = false
+                } else if (status in AUTH_RETRY_STATUSES) {
+                    authRejected = true
                 }
             }
         }
-        if (body.isNullOrBlank()) return null
-        return parseJsonObjectOrNull(body)?.stringOrNull("url")
+        if (body.isNullOrBlank()) {
+            return MediaStreamResolveAttempt(url = null, authRejected = authRejected)
+        }
+        val resolvedUrl = parseJsonObjectOrNull(body)?.stringOrNull("url")
+        return MediaStreamResolveAttempt(url = resolvedUrl, authRejected = false)
     }
 
     suspend fun resolveMediaStreamUrlWithRetry(
@@ -461,10 +488,13 @@ internal class SoundCloudHttpClient(
         trackAuth: String?,
         secretToken: String?,
     ): String? {
-        resolveMediaStreamUrl(targetUrl, trackAuth, secretToken)?.let { return it }
-        val previousClientId = clientId
-        val refreshed = refreshClientId()
-        if (refreshed == null || refreshed == previousClientId) return null
+        val first = resolveMediaStreamUrlDetailed(targetUrl, trackAuth, secretToken)
+        first.url?.let { return it }
+        // Only rotate client_id on auth failures (401/403) when the current client_id fails a
+        // lightweight probe. Dead/unavailable transcodings return 404 and must never trigger a
+        // multi-megabyte web JS scrape.
+        if (!first.authRejected) return null
+        if (!refreshClientIdIfProbeFails()) return null
         return resolveMediaStreamUrl(targetUrl, trackAuth, secretToken)
     }
 
@@ -588,18 +618,28 @@ internal class SoundCloudHttpClient(
     private fun isHttpUrl(url: String?): Boolean =
         url != null && (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true))
 
-    private suspend fun resolveAuthenticatedMediaBody(fullUrl: String, usedToken: String): String? {
-        val authedResp = getMediaResolveResponse(fullUrl, includeAuth = true) ?: return null
-        if (authedResp.status.value == 429) throw rateLimitedException(authedResp)
+    private suspend fun resolveAuthenticatedMediaBody(fullUrl: String, usedToken: String): MediaResolveBodyResult {
+        val authedResp = getMediaResolveResponse(fullUrl, includeAuth = true)
+            ?: return MediaResolveBodyResult()
+        val status = authedResp.status.value
+        if (status == 429) throw rateLimitedException(authedResp)
         if (authedResp.status.isSuccess()) {
-            return authedResp.readBodyTextOrEmpty()
+            markClientIdVerified()
+            return MediaResolveBodyResult(body = authedResp.readBodyTextOrEmpty())
         }
-        if (authedResp.status.value != 401 || !tokenManager.refreshAccessToken(failedToken = usedToken)) {
-            return null
+        if (status != 401 || !tokenManager.refreshAccessToken(failedToken = usedToken)) {
+            return MediaResolveBodyResult(authRejected = status in AUTH_RETRY_STATUSES)
         }
-        val retryResp = getMediaResolveResponse(fullUrl, includeAuth = true) ?: return null
-        if (retryResp.status.value == 429) throw rateLimitedException(retryResp)
-        return if (retryResp.status.isSuccess()) retryResp.readBodyTextOrEmpty() else null
+        val retryResp = getMediaResolveResponse(fullUrl, includeAuth = true)
+            ?: return MediaResolveBodyResult()
+        val retryStatus = retryResp.status.value
+        if (retryStatus == 429) throw rateLimitedException(retryResp)
+        return if (retryResp.status.isSuccess()) {
+            markClientIdVerified()
+            MediaResolveBodyResult(body = retryResp.readBodyTextOrEmpty())
+        } else {
+            MediaResolveBodyResult(authRejected = retryStatus in AUTH_RETRY_STATUSES)
+        }
     }
 
     private suspend fun getMediaResolveResponse(url: String, includeAuth: Boolean): HttpResponse? =
@@ -1072,12 +1112,12 @@ internal class SoundCloudHttpClient(
     private fun prioritizeWebViewCookies(cookiesByUrl: Map<String, List<WebCookie>>): List<WebCookie> {
         val primary = mutableListOf<WebCookie>()
         val secondary = mutableListOf<WebCookie>()
-        for (entry in cookiesByUrl) {
-            val host = SoundCloudSession.extractUrlHost(entry.key)
+        for ((key, value) in cookiesByUrl) {
+            val host = SoundCloudSession.extractUrlHost(key)
             if (host == "soundcloud.com" || host == "www.soundcloud.com") {
-                primary += entry.value
+                primary += value
             } else {
-                secondary += entry.value
+                secondary += value
             }
         }
         return primary + secondary

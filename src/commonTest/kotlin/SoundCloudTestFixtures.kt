@@ -6,6 +6,7 @@ import dev.brahmkshatriya.echo.models.Artist
 import dev.brahmkshatriya.echo.models.FeedItem
 import dev.brahmkshatriya.echo.models.Playlist
 import dev.brahmkshatriya.echo.models.Track
+import dev.brahmkshatriya.echo.models.mediaItems
 import dev.brahmkshatriya.echo.testing.EchoTestConfig
 import dev.brahmkshatriya.echo.testing.EchoTestHttpResponse
 import kotlinx.serialization.json.Json
@@ -113,8 +114,7 @@ internal fun parseSingleEventPayload(body: String): JsonObject =
 internal fun firstTrack(items: List<FeedItem>): Track? =
     items.firstNotNullOfOrNull { item ->
         when (item) {
-            is FeedItem.TrackList -> item.tracks.firstOrNull()
-            is FeedItem.Section -> item.items.filterIsInstance<Track>().firstOrNull()
+            is FeedItem.Section -> item.mediaItems().filterIsInstance<Track>().firstOrNull()
             is FeedItem.Media -> item.item as? Track
             else -> null
         }
@@ -123,7 +123,7 @@ internal fun firstTrack(items: List<FeedItem>): Track? =
 internal fun firstPlaylist(items: List<FeedItem>): Playlist? =
     items.firstNotNullOfOrNull { item ->
         when (item) {
-            is FeedItem.Section -> item.items.filterIsInstance<Playlist>().firstOrNull()
+            is FeedItem.Section -> item.mediaItems().filterIsInstance<Playlist>().firstOrNull()
             is FeedItem.Media -> item.item as? Playlist
             else -> null
         }
@@ -132,7 +132,7 @@ internal fun firstPlaylist(items: List<FeedItem>): Playlist? =
 internal fun firstArtist(items: List<FeedItem>): Artist? =
     items.firstNotNullOfOrNull { item ->
         when (item) {
-            is FeedItem.Section -> item.items.filterIsInstance<Artist>().firstOrNull()
+            is FeedItem.Section -> item.mediaItems().filterIsInstance<Artist>().firstOrNull()
             is FeedItem.Media -> item.item as? Artist
             else -> null
         }

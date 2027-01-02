@@ -11,10 +11,12 @@ import dev.brahmkshatriya.echo.models.FeedSort
 import dev.brahmkshatriya.echo.models.ItemAction
 import dev.brahmkshatriya.echo.models.MediaItem
 import dev.brahmkshatriya.echo.models.Playlist
+import dev.brahmkshatriya.echo.models.SectionLayout
 import dev.brahmkshatriya.echo.models.Tab
 import dev.brahmkshatriya.echo.models.Track
 import dev.brahmkshatriya.echo.models.playlist
 import dev.brahmkshatriya.echo.models.toFeedPage
+import dev.brahmkshatriya.echo.models.toSection
 import kotlinx.serialization.json.JsonObject
 
 internal const val FEED_PLAYLIST_PREFIX: String = "playlist:"
@@ -59,7 +61,13 @@ internal class SoundCloudFeedLibraryService(
         val fallbackItems = if (fallbackTracks.isEmpty()) {
             emptyList()
         } else {
-            listOf(FeedItem.TrackList(id = "trending", title = "Trending", tracks = fallbackTracks))
+            listOf(
+                fallbackTracks.toSection(
+                    id = "trending",
+                    title = "Trending",
+                    layout = SectionLayout.Horizontal(rows = 3),
+                ),
+            )
         }
         return fallbackItems.toFeedPage()
     }
@@ -164,11 +172,12 @@ internal class SoundCloudFeedLibraryService(
         moreActions: Set<ItemAction> = emptySet(),
     ) {
         if (items.isEmpty()) return
+        val layout = if (items.all { it is Track }) SectionLayout.Horizontal(rows = 3) else SectionLayout.Horizontal()
         add(
-            FeedItem.Section(
+            items.toSection(
                 id = sectionId,
                 title = title,
-                items = items,
+                layout = layout,
                 more = FeedRef(id = feedId, title = title, actions = moreActions),
             ),
         )
@@ -391,19 +400,18 @@ internal class SoundCloudFeedLibraryService(
         }
 
         if (mediaItems.all { it is Track }) {
-            return FeedItem.TrackList(
+            return mediaItems.filterIsInstance<Track>().toSection(
                 id = selId,
                 title = selTitle,
                 subtitle = selDesc,
-                tracks = mediaItems.filterIsInstance<Track>(),
+                layout = SectionLayout.Horizontal(rows = 3),
             )
         }
 
-        return FeedItem.Section(
+        return mediaItems.toSection(
             id = selId,
             title = selTitle,
             subtitle = selDesc,
-            items = mediaItems,
         )
     }
 
@@ -413,11 +421,11 @@ internal class SoundCloudFeedLibraryService(
         selDesc: String?,
         playlist: Playlist,
         previewTracks: List<Track>,
-    ): FeedItem.TrackList = FeedItem.TrackList(
+    ): FeedItem.Section = previewTracks.toSection(
         id = selId,
         title = selTitle,
         subtitle = selDesc ?: playlist.title,
-        tracks = previewTracks,
+        layout = SectionLayout.Horizontal(rows = 3),
         more = FeedRef(
             id = "$FEED_PLAYLIST_PREFIX${playlist.id}",
             title = playlist.title,
